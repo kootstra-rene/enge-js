@@ -1505,7 +1505,7 @@ mdlr('enge:webgl2', ({ include }) => {
 
 mdlr('enge:webgl2:utils', ({ include }) => {
 
-  const shaders = include('enge:webgl2:shaders');
+  const shaders = include('[glsl]enge:webgl2:shaders');
   /**
    * Creates and compiles a shader.
    *
