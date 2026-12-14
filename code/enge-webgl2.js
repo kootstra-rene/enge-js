@@ -1,6 +1,8 @@
 mdlr('enge:webgl2', ({ include }) => {
 
-  const { createVertexBuffer, createProgramFromScripts } = include('enge:webgl2:utils');
+  const { createVertexBuffer } = include('enge:webgl2:utils');
+  const { link } = include('core:glsl:program');
+  const shaders = include('[glsl]enge:webgl2:shaders');
 
   // VRAM render scale: VRAM is rendered at scale x native resolution
   // (1024 x 512), scale is a power of two
@@ -42,8 +44,8 @@ mdlr('enge:webgl2', ({ include }) => {
 
   const [ONE, ZERO, CONSTANT_ALPHA, BLEND, FUNC_ADD, STENCIL_TEST, FRAMEBUFFER, READ_FRAMEBUFFER, DRAW_FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, RGBA, UNSIGNED_BYTE, NEAREST, COLOR_BUFFER_BIT]
     = [gl.ONE, gl.ZERO, gl.CONSTANT_ALPHA, gl.BLEND, gl.FUNC_ADD, gl.STENCIL_TEST, gl.FRAMEBUFFER, gl.READ_FRAMEBUFFER, gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST, gl.COLOR_BUFFER_BIT];
-  const [gl_blendColor, gl_blendFuncSeparate, gl_blendEquationSeparate, gl_enable, gl_disable, gl_getUniformLocation, gl_texSubImage2D, gl_bindFramebuffer, gl_framebufferTexture2D, gl_blitFramebuffer, gl_enableVertexAttribArray, gl_getAttribLocation, gl_vertexAttribPointer, gl_bindTexture, gl_texImage2D, gl_createFramebuffer]
-    = [gl.blendColor, gl.blendFuncSeparate, gl.blendEquationSeparate, gl.enable, gl.disable, gl.getUniformLocation, gl.texSubImage2D, gl.bindFramebuffer, gl.framebufferTexture2D, gl.blitFramebuffer, gl.enableVertexAttribArray, gl.getAttribLocation, gl.vertexAttribPointer, gl.bindTexture, gl.texImage2D, gl.createFramebuffer].map(a => a.bind(gl));
+  const [gl_blendColor, gl_blendFuncSeparate, gl_blendEquationSeparate, gl_enable, gl_disable, gl_texSubImage2D, gl_bindFramebuffer, gl_framebufferTexture2D, gl_blitFramebuffer, gl_enableVertexAttribArray, gl_vertexAttribPointer, gl_bindTexture, gl_texImage2D, gl_createFramebuffer]
+    = [gl.blendColor, gl.blendFuncSeparate, gl.blendEquationSeparate, gl.enable, gl.disable, gl.texSubImage2D, gl.bindFramebuffer, gl.framebufferTexture2D, gl.blitFramebuffer, gl.enableVertexAttribArray, gl.vertexAttribPointer, gl.bindTexture, gl.texImage2D, gl.createFramebuffer].map(a => a.bind(gl));
 
   const largePrimitive = (x1, y1, x2, y2, x3, y3, x4 = x3, y4 = y3) => {
     if (Math.abs(x1 - x2) > 1023) { return true; }
@@ -1204,14 +1206,15 @@ mdlr('enge:webgl2', ({ include }) => {
   const vertexStride = 36;
 
   // attribute layout lives in a VAO per program, bound to that program's own
-  // vertex buffer; attributes the linker optimised out (location -1) are skipped
-  const createVertexArray = (program, buffer, attributes, stride = vertexStride) => {
+  // vertex buffer; attributes the linker optimised out (not among those link
+  // gives) are skipped
+  const createVertexArray = (program, linked, buffer, attributes, stride = vertexStride) => {
     program.vao = gl.createVertexArray();
     gl.bindVertexArray(program.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     for (const [name, size, type, normalized, offset] of attributes) {
-      const pos = gl_getAttribLocation(program, name);
-      if (pos < 0) { continue; }
+      const pos = linked[name];
+      if (pos === undefined) { continue; }
       gl_enableVertexAttribArray(pos);
       gl_vertexAttribPointer(pos, size, type, normalized, stride, offset);
     }
@@ -1231,18 +1234,19 @@ mdlr('enge:webgl2', ({ include }) => {
   }
 
   const createProgramDisplay = (displayBuffer, defines = []) => {
-    const program = createProgramFromScripts(gl, 'vertex', 'displayScreen', defines);
+    const { program, uniforms, attributes } = link(gl, shaders.vertex, shaders.displayScreen, defines);
+    keepScaleUniforms(program, uniforms);
     gl.useProgram(program);
 
-    program.displayArea = gl_getUniformLocation(program, "u_disp");
-    program.mode = gl_getUniformLocation(program, "u_mode");
-    program.tvEffect = gl_getUniformLocation(program, "u_tv_effect");
-    program.screenHybrid = gl_getUniformLocation(program, "u_screenHybrid");
-    gl.uniform1i(gl_getUniformLocation(program, "u_screen"), 1);
-    gl.uniform1i(gl_getUniformLocation(program, "u_screenMask"), 2);
-    program.drawArea = gl_getUniformLocation(program, "u_draw");
+    program.displayArea = uniforms.u_disp;
+    program.mode = uniforms.u_mode;
+    program.tvEffect = uniforms.u_tv_effect;
+    program.screenHybrid = uniforms.u_screenHybrid;
+    gl.uniform1i(uniforms.u_screen, 1);
+    gl.uniform1i(uniforms.u_screenMask, 2);
+    program.drawArea = uniforms.u_draw;
 
-    createVertexArray(program, displayBuffer, [
+    createVertexArray(program, attributes, displayBuffer, [
       ['a_position', 3, gl.FLOAT, false, 0],
       ['a_texcoord', 2, gl.SHORT, false, 12],
     ]);
@@ -1274,17 +1278,18 @@ mdlr('enge:webgl2', ({ include }) => {
   }
 
   const createProgramRenderer = (renderBuffer, defines = []) => {
-    const program = createProgramFromScripts(gl, 'pixel', 'videoram', defines);
+    const { program, uniforms, attributes } = link(gl, shaders.pixel, shaders.videoram, defines);
+    keepScaleUniforms(program, uniforms);
     // filter variants read the 36-byte vertices with the filter data; the
     // others the 28-byte ones (flags and UV limits then read as 0)
     const full = defines.includes('TEXTURE_FILTERS');
     gl.useProgram(program);
-    program.setMask = gl_getUniformLocation(program, 'u_setMask');
-    program.fullResTextures = gl_getUniformLocation(program, 'u_fullResTextures');
-    program.textureFilter = gl_getUniformLocation(program, 'u_textureFilter');
-    program.spriteFilter = gl_getUniformLocation(program, 'u_spriteFilter');
+    program.setMask = uniforms.u_setMask;
+    program.fullResTextures = uniforms.u_fullResTextures;
+    program.textureFilter = uniforms.u_textureFilter;
+    program.spriteFilter = uniforms.u_spriteFilter;
 
-    createVertexArray(program, renderBuffer, [
+    createVertexArray(program, attributes, renderBuffer, [
       ['a_position', 3, gl.FLOAT, false, 0],
       ['a_texcoord', 2, gl.SHORT, false, 12],
       ['a_color', 4, UNSIGNED_BYTE, true, 16],
@@ -1303,23 +1308,27 @@ mdlr('enge:webgl2', ({ include }) => {
   // converts uploaded 16-bit VRAM words to RGBA; draws a single triangle
   // from gl_VertexID, so its VAO has no attributes
   const createProgramUpload = () => {
-    const program = createProgramFromScripts(gl, 'vramUploadVertex', 'vramUpload');
+    const { program, uniforms } = link(gl, shaders.vramUploadVertex, shaders.vramUpload);
+    keepScaleUniforms(program, uniforms);
     gl.useProgram(program);
-    gl.uniform1i(gl_getUniformLocation(program, 'u_source'), 0);
-    gl.uniform1i(gl_getUniformLocation(program, 'u_dest'), 1);
-    program.setMask = gl_getUniformLocation(program, 'u_setMask');
-    program.checkMask = gl_getUniformLocation(program, 'u_checkMask');
+    gl.uniform1i(uniforms.u_source, 0);
+    gl.uniform1i(uniforms.u_dest, 1);
+    program.setMask = uniforms.u_setMask;
+    program.checkMask = uniforms.u_checkMask;
     program.vao = gl.createVertexArray();
     return program;
   }
 
-  // the render scale as seen by the shaders
+  // the render scale as seen by the shaders: where its uniforms are, kept
+  // when linked, as any program may have them
+  const keepScaleUniforms = (program, uniforms) => {
+    program.scale = uniforms.u_scale;
+    program.scaleShift = uniforms.u_scaleShift;
+  }
   const setScaleUniforms = program => {
     gl.useProgram(program);
-    const s = gl_getUniformLocation(program, 'u_scale');
-    const shift = gl_getUniformLocation(program, 'u_scaleShift');
-    if (s) { gl.uniform1i(s, scale); }
-    if (shift) { gl.uniform1i(shift, scaleShift); }
+    if (program.scale) { gl.uniform1i(program.scale, scale); }
+    if (program.scaleShift) { gl.uniform1i(program.scaleShift, scaleShift); }
   }
   const applyScaleUniforms = renderer => {
     for (const program of renderer.rendererPrograms.values()) { setScaleUniforms(program); }
@@ -1330,12 +1339,13 @@ mdlr('enge:webgl2', ({ include }) => {
 
   // VRAM -> VRAM copy honouring the mask bits
   const createProgramCopy = () => {
-    const program = createProgramFromScripts(gl, 'vramUploadVertex', 'vramCopy');
+    const { program, uniforms } = link(gl, shaders.vramUploadVertex, shaders.vramCopy);
+    keepScaleUniforms(program, uniforms);
     gl.useProgram(program);
-    gl.uniform1i(gl_getUniformLocation(program, 'u_vram'), 0);
-    program.offset = gl_getUniformLocation(program, 'u_offset');
-    program.setMask = gl_getUniformLocation(program, 'u_setMask');
-    program.checkMask = gl_getUniformLocation(program, 'u_checkMask');
+    gl.uniform1i(uniforms.u_vram, 0);
+    program.offset = uniforms.u_offset;
+    program.setMask = uniforms.u_setMask;
+    program.checkMask = uniforms.u_checkMask;
     program.vao = gl.createVertexArray();
     return program;
   }
@@ -1343,21 +1353,23 @@ mdlr('enge:webgl2', ({ include }) => {
   // screen filter passes (native pixels, Super-xBR); draws a single
   // triangle from gl_VertexID
   const createProgramSuperXbr = () => {
-    const program = createProgramFromScripts(gl, 'vramUploadVertex', 'superXbr');
+    const { program, uniforms } = link(gl, shaders.vramUploadVertex, shaders.superXbr);
+    keepScaleUniforms(program, uniforms);
     gl.useProgram(program);
-    gl.uniform1i(gl_getUniformLocation(program, 'u_source'), 0);
-    gl.uniform1i(gl_getUniformLocation(program, 'u_original'), 1);
-    program.pass = gl_getUniformLocation(program, 'u_pass');
-    program.displayArea = gl_getUniformLocation(program, 'u_disp');
+    gl.uniform1i(uniforms.u_source, 0);
+    gl.uniform1i(uniforms.u_original, 1);
+    program.pass = uniforms.u_pass;
+    program.displayArea = uniforms.u_disp;
     program.vao = gl.createVertexArray();
     return program;
   }
 
   // marks VRAM pixels with bit 15 set in the depth buffer (check mask)
   const createProgramMaskDepth = () => {
-    const program = createProgramFromScripts(gl, 'vramUploadVertex', 'vramMaskDepth');
+    const { program, uniforms } = link(gl, shaders.vramUploadVertex, shaders.vramMaskDepth);
+    keepScaleUniforms(program, uniforms);
     gl.useProgram(program);
-    gl.uniform1i(gl_getUniformLocation(program, 'u_vram'), 0);
+    gl.uniform1i(uniforms.u_vram, 0);
     program.vao = gl.createVertexArray();
     return program;
   }
@@ -1503,103 +1515,7 @@ mdlr('enge:webgl2', ({ include }) => {
   window.renderer.variant = 'webgl2';
 })
 
-mdlr('enge:webgl2:utils', ({ include }) => {
-
-  const shaders = include('[glsl]enge:webgl2:shaders');
-  /**
-   * Creates and compiles a shader.
-   *
-   * @param {!WebGLRenderingContext} gl The WebGL Context.
-   * @param {string} shaderSource The GLSL source code for the shader.
-   * @param {number} shaderType The type of shader, VERTEX_SHADER or
-   *     FRAGMENT_SHADER.
-   * @return {!WebGLShader} The shader.
-   */
-  function compileShader(gl, shaderSource, shaderType) {
-    // Create the shader object
-    var shader = gl.createShader(shaderType);
-
-    // Set the shader source code.
-    gl.shaderSource(shader, shaderSource);
-
-    // Compile the shader
-    gl.compileShader(shader);
-
-    // Check if it compiled
-    var success = gl.getShaderParameter(shader, gl.COMPILE_STATUS);
-    if (!success) {
-      // Something went wrong during compilation; get the error
-      throw "could not compile shader:" + gl.getShaderInfoLog(shader);
-    }
-
-    return shader;
-  }
-
-  /**
-   * Creates a program from 2 shaders.
-   *
-   * @param {!WebGLRenderingContext) gl The WebGL context.
-   * @param {!WebGLShader} vertexShader A vertex shader.
-   * @param {!WebGLShader} fragmentShader A fragment shader.
-   * @return {!WebGLProgram} A program.
-   */
-  function createProgram(gl, vertexShader, fragmentShader) {
-    // create a program.
-    var program = gl.createProgram();
-
-    // attach the shaders.
-    gl.attachShader(program, vertexShader);
-    gl.attachShader(program, fragmentShader);
-
-    // link the program.
-    gl.linkProgram(program);
-
-    // Check if it linked.
-    var success = gl.getProgramParameter(program, gl.LINK_STATUS);
-    if (!success) {
-      // something went wrong with the link
-      throw ("program filed to link:" + gl.getProgramInfoLog(program));
-    }
-
-    return program;
-  };
-
-  /**
-   * Creates a shader from enge:webgl2:shaders.
-   *
-   * @param {!WebGLRenderingContext} gl The WebGL Context.
-   * @param {string} scriptId The name of the shader.
-   * @param {string} opt_shaderType. The type of shader to create.
-   * @return {!WebGLShader} A shader.
-   */
-  function createShaderFromScript(gl, scriptId, opt_shaderType, defines = []) {
-    var shaderSource = shaders[scriptId];
-    if (!shaderSource) {
-      throw ("*** Error: unknown shader: " + scriptId);
-    }
-
-    // #define lines go right after the #version line, which must come first
-    if (defines.length) {
-      const eol = shaderSource.indexOf('\n');
-      shaderSource = shaderSource.slice(0, eol + 1) + defines.map(d => `#define ${d}\n`).join('') + shaderSource.slice(eol + 1);
-    }
-
-    return compileShader(gl, shaderSource, opt_shaderType);
-  };
-
-  /**
-   * Creates a program from 2 shaders in enge:webgl2:shaders.
-   *
-   * @param {!WebGLRenderingContext} gl The WebGL Context.
-   * @param {string} vertexShaderId The name of the vertex shader.
-   * @param {string} fragmentShaderId The name of the fragment shader.
-   * @return {!WebGLProgram} A program
-   */
-  function createProgramFromScripts(gl, vertexShaderId, fragmentShaderId, defines = []) {
-    var vertexShader = createShaderFromScript(gl, vertexShaderId, gl.VERTEX_SHADER);
-    var fragmentShader = createShaderFromScript(gl, fragmentShaderId, gl.FRAGMENT_SHADER, defines);
-    return createProgram(gl, vertexShader, fragmentShader);
-  }
+mdlr('enge:webgl2:utils', () => {
 
   /**
    *
@@ -1692,7 +1608,6 @@ mdlr('enge:webgl2:utils', ({ include }) => {
   }
 
   return {
-    createProgramFromScripts,
     createVertexBuffer,
   };
 
