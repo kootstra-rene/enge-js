@@ -6,4 +6,4 @@ nobody in **By** is a proposal until someone confirms it in the monitor's Deviat
 
 | Rule | Where | Why | By | Since |
 |------|-------|-----|----|-------|
-| no-global-write | code | The machine's modules share their parts through `window` (`enge:psx` puts them there), and the recompiler's code, made with `new Function`, can only read globals. eNGE moves to `include` module by module: mdlr-dev story *eNGE shares its machine through include, not window*. |  |  |
+| no-global-write | code | The machine's modules share their parts through `window` (`enge:psx` puts them there), and the recompiler's code, made with `new Function`, can only read globals. eNGE moves to `include` module by module: mdlr-dev story *eNGE shares its machine through include, not window*. | rene | 2026-12-15 |
