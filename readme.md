@@ -3,7 +3,10 @@ Everybody said you can't run a PSone emulator in JavaScript at full speed in the
 You have the emscriptem based ones but that is not pure JavaScript and also those emulators don't seem to run at full speed.  So to learn JavaScript and further my programming knowledge I decided to build a PSone emulator in JavaScript. Keep in mind it is a work in progress but at this point it is good enough to publish.
 
 # About the code
-All the code resides in the docs folder so that, when pushing to GitHub, the emulator gets automatically deployed to GitHub pages. Keep in mind it is a hobby project and does not have tests nor is it very structured. When I will find the time some parts will be rewritten using TDD and more ES6 style coding.
+The emulator is built into the docs folder so that, when pushing to GitHub, it gets automatically deployed to GitHub pages. Keep in mind it is a hobby project and does not have tests nor is it very structured. When I will find the time some parts will be rewritten using TDD and more ES6 style coding.
+
+## A note on the transition to mdlr
+The code is moving to [mdlr](https://github.com/kootstra-rene/mdlr-dev), a framework of mine that is not released yet; eNGE will be one of its showcase demos. While that move is under way, parts of the code are written the old way and parts the new way, the source lives in `code/` with built bundles in `docs/`, and the web app with the navigation rail needs the mdlr monitor to run. My apologies for the mix in the meantime, and thank you for your patience: the emulator itself keeps working as before, and the result should be cleaner code that is easier to follow and to test.
 
 # How to run
 Just go to [the latest release](https://kootstra-rene.github.io/enge-js/). You can also try the experimental [WebGL2](https://kootstra-rene.github.io/enge-js/index-webgl2.html) and [WebGPU](https://kootstra-rene.github.io/enge-js/index-webgpu.html) versions. 

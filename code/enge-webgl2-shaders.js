@@ -22,7 +22,6 @@ mdlr('[glsl]enge:webgl2:shaders', ({ vertex, fragment }) => {
 
       out vec2 v_vramCoord;
       out vec3 v_color;
-      out vec2 v_pixelCoord;
       flat out uint v_textureMode;
       flat out ivec2 v_texturePage;
       flat out uint packetId;
@@ -43,8 +42,6 @@ mdlr('[glsl]enge:webgl2:shaders', ({ vertex, fragment }) => {
         gl_Position.z = (a_position.z * 2.0 / 65535.0) - 1.0;
 
         v_vramCoord = a_texcoord; // texture is 4096x2048
-        v_pixelCoord = a_position.xy;
-        //v_color = vec4(a_color.rgb, 1.0);
         v_textureMode = uint(mod(a_tmode, 4.0));
         float tpx = mod(floor(a_tmode / 4.0), 16.0);
         float tpy = mod(floor(a_tmode / 64.0), 2.0);
@@ -88,7 +85,6 @@ mdlr('[glsl]enge:webgl2:shaders', ({ vertex, fragment }) => {
 
       in vec2 v_vramCoord;
       in vec3 v_color;
-      in vec2 v_pixelCoord;
       flat in uint v_textureMode;
       flat in ivec2 v_texturePage;
       flat in uint packetId;
@@ -868,23 +864,18 @@ mdlr('[glsl]enge:webgl2:shaders', ({ vertex, fragment }) => {
 
       in vec2 a_position;
       in vec2 a_texcoord;
-      in vec4 a_color;
 
       out vec2 v_texcoord;
       out vec2 v_vramCoord;
-      out vec4 v_color;
       // VRAM render scale (4 or 8)
       uniform int u_scale;
-      out vec2 v_pixelCoord;
 
       void main() {
         gl_Position = vec4(a_position, 0.0, 1.0);
         gl_Position.x = (gl_Position.x - 512.0) / +512.0;
         gl_Position.y = (gl_Position.y - 256.0) / -256.0;
-        v_vramCoord = a_texcoord; 
-        v_pixelCoord = a_position;
+        v_vramCoord = a_texcoord;
         v_texcoord = a_texcoord * float(u_scale); // VRAM texture is 1024x512 times the render scale
-        v_color = a_color;
       }
     `,
     displayScreen: fragment`
@@ -913,7 +904,6 @@ mdlr('[glsl]enge:webgl2:shaders', ({ vertex, fragment }) => {
 
       in vec2 v_texcoord;
       in vec2 v_vramCoord;
-      in vec4 v_color;
 
       out vec4 outColor;
 
@@ -1227,7 +1217,6 @@ mdlr('[glsl]enge:webgl2:shaders', ({ vertex, fragment }) => {
         ivec2 texel = ivec2(v_vramCoord).xy;
 
         vec4 color = texelFetch(u_texture, ivec2(v_texcoord), 0);
-        float r = 0.0, g = 0.0, b = 0.0;
         if (texel.x >= u_draw.x && texel.y >= u_draw.y && texel.x <= u_draw.z && texel.y <= u_draw.w) {
           if (texel.x == u_draw.x || texel.x == u_draw.z) color.rgb = vec3(1.0, 0.0, 0.0);
           if (texel.y == u_draw.y || texel.y == u_draw.w) color.rgb = vec3(1.0, 0.0, 0.0);
