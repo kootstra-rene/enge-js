@@ -26,10 +26,30 @@ mdlr('[test]enge:psx:cop0', ({ include, test }) => {
   after(async () => { m?.dispose(); });
 
   const getSR = () => m.cpu.getCtrl(12) >>> 0;
+  /**
+   * @param {number} sr - the new status register
+   * @returns {void}
+   */
   const setSR = sr => m.cpu.setCtrl(12, sr >> 0);
+  /**
+   * @param {number} cause - the cause register
+   * @returns {number} its exception code
+   */
   const excode = cause => (cause >>> 2) & 0x1f;
+  /**
+   * @param {number} cause - the cause register
+   * @returns {number} 1 when the exception hit a branch delay slot
+   */
   const bd = cause => cause >>> 31;
+  /**
+   * @param {number} cause - the cause register
+   * @returns {number} the coprocessor number of the exception
+   */
   const ce = cause => (cause >>> 28) & 3;
+  /**
+   * @param {number} v - a 32-bit value
+   * @returns {string}
+   */
   const hex = v => '0x' + (v >>> 0).toString(16);
 
   // the last exception taken, in the form the tests' handler keeps it

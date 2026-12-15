@@ -1,5 +1,11 @@
 mdlr('enge:psx:test-window', () => {
 
+  /**
+   * @typedef {object} WindowStubs - window members a spec needs, added where missing
+   * @property {{ href?: string, search: string }} [location] - the page address
+   * @property {{ getItem: (key: string) => string | null }} [localStorage] - the stored settings
+   */
+
   // The window the modules read (location.search, localStorage, ...) for the
   // specs, in Node and in the browser alike. A browser's window and location
   // cannot be replaced or deleted (strict mode throws), so only what is
@@ -13,11 +19,16 @@ mdlr('enge:psx:test-window', () => {
 
   const isBrowser = () => typeof history !== 'undefined' && typeof history.replaceState === 'function';
 
+  /** @param {string} search - the new query string, with its `?` */
   const setSearch = (search) => {
     if (isBrowser()) { history.replaceState(history.state, '', location.pathname + search + location.hash); }
     else { window.location.search = search; }
   };
 
+  /**
+   * @param {WindowStubs} stubs - window members to add where missing
+   * @returns {() => void} removes what was added
+   */
   const stubWindow = (stubs) => {
     const created = typeof window === 'undefined';
     if (created) { globalThis.window = {}; }

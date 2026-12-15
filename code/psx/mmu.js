@@ -18,6 +18,10 @@ mdlr('enge:psx:mmu', ({ include }) => {
   const ram = new DataView(map.buffer, 0, 2 * 1024 * 1024);
   const rom = new DataView(map.buffer, 0x01c00000, 512 * 1024);
 
+  /**
+   * @param {number} addr - physical address of an i/o register
+   * @returns {number|boolean|undefined} the byte read; false for an odd spu byte, undefined for an unmapped register
+   */
   const hwRead8 = (addr) => {
     const reg = addr & 0x3fff;
 
@@ -61,6 +65,10 @@ mdlr('enge:psx:mmu', ({ include }) => {
     }
   }
 
+  /**
+   * @param {number} base - physical address
+   * @returns {number} the signed byte read
+   */
   const memRead8 = (base) => {
     if (base < 0x00800000) {
       psx.clock += 2;
@@ -87,6 +95,10 @@ mdlr('enge:psx:mmu', ({ include }) => {
     abort(hex(base, 8));
   }
 
+  /**
+   * @param {number} addr - physical address of an i/o register
+   * @returns {number|undefined} the halfword read, undefined for an unmapped register
+   */
   const hwRead16 = (addr) => {
     const reg = addr & 0x3fff;
 
@@ -129,6 +141,10 @@ mdlr('enge:psx:mmu', ({ include }) => {
     }
   }
 
+  /**
+   * @param {number} base - physical address
+   * @returns {number} the signed halfword read
+   */
   const memRead16 = (base) => {
     if (base < 0x00800000) {
       psx.clock += 3;
@@ -156,6 +172,10 @@ mdlr('enge:psx:mmu', ({ include }) => {
     abort(hex(base, 8));
   }
 
+  /**
+   * @param {number} addr - physical address of an i/o register
+   * @returns {number} the word read
+   */
   const hwRead32 = (addr) => {
     const reg = addr & 0x3fff;
 
@@ -204,6 +224,10 @@ mdlr('enge:psx:mmu', ({ include }) => {
     abort(hex(addr, 8));
   }
 
+  /**
+   * @param {number} base - physical address
+   * @returns {number} the word read
+   */
   const memRead32 = (base) => {
     if (base < 0x00800000) {
       psx.clock += 5;
@@ -232,6 +256,11 @@ mdlr('enge:psx:mmu', ({ include }) => {
     abort(hex(base, 8));
   }
 
+  /**
+   * @param {number} addr - physical address of an i/o register
+   * @param {number} data - the byte to write
+   * @returns {void}
+   */
   const hwWrite8 = (addr, data) => {
     const reg = addr & 0x3fff;
 
@@ -261,6 +290,10 @@ mdlr('enge:psx:mmu', ({ include }) => {
     abort(hex(addr, 8));
   }
 
+  /**
+   * @param {number} base - physical address
+   * @param {number} data - the byte to write
+   */
   const memWrite8 = (base, data) => {
     if (base < 0x00800000) {
       const addr = base & 0x001fffff;
@@ -286,6 +319,11 @@ mdlr('enge:psx:mmu', ({ include }) => {
     abort(hex(base, 8));
   }
 
+  /**
+   * @param {number} addr - physical address of an i/o register
+   * @param {number} data - the halfword to write
+   * @returns {number|undefined} the halfword for register 0x1014, else nothing
+   */
   const hwWrite16 = (addr, data) => {
     const reg = addr & 0x3fff;
 
@@ -322,6 +360,10 @@ mdlr('enge:psx:mmu', ({ include }) => {
     abort(hex(addr, 8));
   }
 
+  /**
+   * @param {number} base - physical address
+   * @param {number} data - the halfword to write
+   */
   const memWrite16 = (base, data) => {
     if (base < 0x00800000) {
       const addr = base & 0x001fffff;
@@ -341,6 +383,10 @@ mdlr('enge:psx:mmu', ({ include }) => {
     abort(hex(base, 8));
   }
 
+  /**
+   * @param {number} addr - physical address of an i/o register
+   * @param {number} data - the word to write
+   */
   const hwWrite32 = (addr, data) => {
     const reg = addr & 0x3fff;
 
@@ -385,6 +431,10 @@ mdlr('enge:psx:mmu', ({ include }) => {
     abort(hex(addr, 8));
   }
 
+  /**
+   * @param {number} base - physical address
+   * @param {number} data - the word to write
+   */
   const memWrite32 = (base, data) => {
     if (base < 0x00800000) {
       const addr = base & 0x001fffff;

@@ -34,8 +34,18 @@ mdlr('[test]enge:psx:rec', ({ include, test }) => {
   };
 
   // Compile (first call) and run (second call) the block at pc.
+  /**
+   * @param {number} pc - address of the block
+   * @returns {CacheEntry} the block to run next
+   */
   const runBlock = (pc) => getCacheEntry(pc).code(psx).code(psx);
 
+  /**
+   * @param {number} pc - address of the jalr
+   * @param {number} rd - register for the return address
+   * @param {number} rs - register with the jump target
+   * @returns {CacheEntry} the block to run next
+   */
   const runJalr = (pc, rd, rs) => {
     map[pc >> 2] = JALR(rd, rs);
     map[(pc + 4) >> 2] = NOP; // branch delay slot

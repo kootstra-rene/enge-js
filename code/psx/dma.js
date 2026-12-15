@@ -1,5 +1,7 @@
 mdlr('enge:psx:dma', ({ include }) => {
 
+  include('[decl]enge:psx');
+
   const dmaDebug = new URLSearchParams(window.location.search).has('debug-cd');
   const dmaLog = (...args) => {
     if (dmaDebug) { console.debug('[DMA]', ...args); }
@@ -40,10 +42,15 @@ mdlr('enge:psx:dma', ({ include }) => {
   }
 
   // sync mode 1 transfers end with BA (blocks remaining) at zero
+  /**
+   * @param {number} ctrl - channel control (CHCR)
+   * @param {number} bcr - block control (BCR)
+   */
   const completedBcr = (ctrl, bcr) => (((ctrl >> 9) & 3) === 1) ? (bcr & 0xffff) : bcr;
 
   const rd32r10f4 = () => (dicr & 0x7fffffff) | (masterFlag() << 31);
 
+  /** @param {number} data - the word written to DICR */
   const wr32r10f4 = data => {
     // b0-5 and b15-23 r/w, b24-30 write 1 to acknowledge, b6-14 always 0
     updateDicr(() => dicr = (dicr & (~((data & 0x7f000000) | 0x00ff803f))) | (data & 0x00ff803f));
@@ -52,6 +59,7 @@ mdlr('enge:psx:dma', ({ include }) => {
   // Transfers requested while their channel was disabled in DPCR, by
   // channel bit: they start once DPCR enables the channel.
   let pending = 0;
+  /** @param {number} data - the word written to DPCR */
   const wr32r10f0 = data => {
     dpcr = data >>> 0;
     if (!pending) { return; }
@@ -64,6 +72,7 @@ mdlr('enge:psx:dma', ({ include }) => {
     }
   };
 
+  /** @param {number} ctrl - the word written to CHCR */
   const wr32r1088 = ctrl => {
     r1088 = ctrl;
     pending &= ~(1 << 0);
@@ -86,6 +95,7 @@ mdlr('enge:psx:dma', ({ include }) => {
     }
   };
 
+  /** @param {number} ctrl - the word written to CHCR */
   const wr32r1098 = ctrl => {
     r1098 = ctrl;
     pending &= ~(1 << 1);
@@ -120,6 +130,7 @@ mdlr('enge:psx:dma', ({ include }) => {
   // transfer to it cannot move on (or complete and raise its IRQ) before
   // the GPU has started on the last command it was sent: at most that
   // command is still being drawn when the channel completes.
+  /** @param {number} words - words sent to the GPU */
   const gpuPaced = words => Math.max(1, ((words * 0x110) / 0x100) >>> 0,
     Math.ceil(gpu.drawStartAt() - psx.clock));
   let linkedEnd = 0;
@@ -167,6 +178,7 @@ mdlr('enge:psx:dma', ({ include }) => {
     setEvent(eventDMA2, gpuPaced(words));
   };
 
+  /** @param {number} ctrl - the word written to CHCR */
   const wr32r10a8 = ctrl => {
     const running = (r10a8 & 0x01000000) !== 0;
     r10a8 = ctrl;
@@ -207,6 +219,7 @@ mdlr('enge:psx:dma', ({ include }) => {
     }
   };
 
+  /** @param {number} ctrl - the word written to CHCR */
   const wr32r10b8 = ctrl => {
     r10b8 = ctrl;
     pending &= ~(1 << 3);
@@ -243,6 +256,7 @@ mdlr('enge:psx:dma', ({ include }) => {
     }
   };
 
+  /** @param {number} ctrl - the word written to CHCR */
   const wr32r10c8 = ctrl => {
     r10c8 = ctrl;
     pending &= ~(1 << 4);
@@ -270,6 +284,7 @@ mdlr('enge:psx:dma', ({ include }) => {
     }
   };
 
+  /** @param {number} ctrl - the word written to CHCR */
   const wr32r10e8 = ctrl => {
     // only b24, b28 and b30 are r/w, b1 (decrement) is always set
     r10e8 = (ctrl & 0x51000000) | 0x2;
@@ -324,6 +339,12 @@ mdlr('enge:psx:dma', ({ include }) => {
   // (channel BCR) is the only register that honours the byte enables and keeps
   // the lanes that are not written (as in DuckStation). For DICR this means a
   // byte store that acknowledges a flag also clears the enables.
+  /**
+   * @param {number} addr - register address
+   * @param {number} data - the byte or halfword written
+   * @param {number} lanes - mask of the lanes written
+   * @param {number} shift - bit position of the lanes
+   */
   const narrowWrite = (addr, data, lanes, shift) => {
     const reg = addr & 0x3ffc;
     let value = (data << shift) & lanes;
@@ -380,6 +401,10 @@ mdlr('enge:psx:dma', ({ include }) => {
   ]);
 
   // the completion events, idle until a transfer starts
+  /**
+   * @param {PsxEvent} event - a new event
+   * @returns {PsxEvent}
+   */
   const idle = event => (unsetEvent(event), event);
 
   const eventDMA0 = idle(addEvent(0, (self) => {

@@ -60,6 +60,11 @@ mdlr('[test]enge:psx:rtc', ({ include, test }) => {
   const VALUE = [0x1100, 0x1110, 0x1120];
   const TARGET = [0x1108, 0x1118, 0x1128];
 
+  /**
+   * @param {number} timer - 0-2
+   * @param {number} mode - the mode register's bits
+   * @returns {void}
+   */
   const setMode = (timer, mode) => rtc.wr32(MODE[timer], mode);
   const value = timer => rtc.rd32(VALUE[timer]) >> 0;
 

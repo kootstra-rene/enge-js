@@ -1,9 +1,21 @@
 mdlr('enge:psx:gamepad', ({ include }) => {
 
+  include('[decl]enge:psx');
+
+  /** @typedef {{ lo: number, hi: number }} ButtonBytes - the pad's two button bytes, a bit cleared for each button pressed */
+
+  /** @typedef {'lo'|'hi'} ButtonByte - which of the two button bytes */
+
+  /** @typedef {{ bits: number, property: ButtonByte }} KeyMapping - the button bits a key presses */
+
+  /** @type {string|null} */
   let controller = null;
   const joypads = [null, null];
+  /** @type {Map<number, KeyMapping>} */
   const keyboard = new Map();
+  /** @type {ButtonBytes} */
   const virtual = { lo: 0xff, hi: 0xff };
+  /** @type {ButtonBytes} */
   const keyboardState = { lo: 0xff, hi: 0xff };
   const analogKeys = new Set();
   const debugPad = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('debug-pad') === '1';
@@ -23,8 +35,13 @@ mdlr('enge:psx:gamepad', ({ include }) => {
     }
   }
 
+  /** @param {GamepadButton|undefined} b */
   const buttonPressed = (b) => !!b?.pressed;
 
+  /**
+   * @param {Gamepad|null} pad - the browser's, if one is connected
+   * @param {SerialDevice} device - the port's
+   */
   const updateDevice = (pad, device) => {
     if (!device) { return; }
 
@@ -70,6 +87,7 @@ mdlr('enge:psx:gamepad', ({ include }) => {
     device.hi = hi;
   };
 
+  /** @param {SerialDevice} device - the port's */
   const releaseDevice = (device) => {
     if (device) {
       device.lo = 0xff;
@@ -78,6 +96,11 @@ mdlr('enge:psx:gamepad', ({ include }) => {
     }
   };
 
+  /**
+   * @param {string} property - the byte the button is in: 'lo' or 'hi'
+   * @param {number} bit - the button's
+   * @param {boolean} pressed
+   */
   const setVirtualButton = (property, bit, pressed) => {
     if (pressed) { virtual[property] &= ~bit; }
     else { virtual[property] |= bit; }
@@ -87,6 +110,7 @@ mdlr('enge:psx:gamepad', ({ include }) => {
 
   const virtualPointers = new Map();
   const virtualButtons = new Map();
+  /** @param {PointerEvent} event */
   const releaseVirtualPointer = event => {
     const pointerId = event.pointerId;
     if (pointerId == null) { return; }
@@ -140,7 +164,9 @@ mdlr('enge:psx:gamepad', ({ include }) => {
   });
 
   const stick = document.querySelector('[data-virtual-stick]');
+  /** @type {HTMLElement|null|undefined} */
   const stickKnob = stick?.querySelector('.touch-stick-knob');
+  /** @type {number|null} */
   let stickPointerId = null;
   const stickBits = { up: 16, down: 64, left: 128, right: 32 };
 
@@ -149,6 +175,7 @@ mdlr('enge:psx:gamepad', ({ include }) => {
     for (const bit of Object.values(stickBits)) { setVirtualButton('lo', bit, false); }
   };
 
+  /** @param {PointerEvent} event */
   const updateVirtualStick = event => {
     if (!stick || !stickKnob) { return; }
     const bounds = stick.getBoundingClientRect();
@@ -174,6 +201,7 @@ mdlr('enge:psx:gamepad', ({ include }) => {
     }
   };
 
+  /** @param {{ pointerId?: number }} event - a pointer or touch event, or none */
   const releaseVirtualStick = event => {
     if (stickPointerId !== null && event.pointerId != null && event.pointerId !== stickPointerId) { return; }
     stickPointerId = null;
@@ -264,10 +292,15 @@ mdlr('enge:psx:gamepad', ({ include }) => {
     ['Space', 32], ['Enter', 13]
   ]);
 
+  /**
+   * @param {KeyboardEvent} event
+   * @returns {KeyMapping|undefined}
+   */
   const getKeyboardMapping = event =>
     keyboard.get(event.keyCode) || keyboard.get(keyboardCodes.get(event.code));
 
   // Keys pressed in a menu operate the menu, not the game.
+  /** @param {KeyboardEvent} e */
   const isInMenu = (e) => !!e.target.closest?.('[data-menu]');
 
   window.addEventListener("keydown", (e) => {

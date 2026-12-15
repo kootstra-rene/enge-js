@@ -1,6 +1,7 @@
 mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
 
   const { describe, it, expect, before, after } = test;
+  include('[decl]enge:psx');
   const { stubWindow, setSearch } = include('enge:psx:test-window');
 
   const globalNames = ['psx', 'cpu', 'map', 'ram', 'renderer', 'context', 'abort', 'hex', 'trace', 'calls',
@@ -43,12 +44,17 @@ mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
     address += 0x100;
     words.forEach((word, i) => { map[(pc >>> 2) + i] = word; });
     cpu.gpr[RA] = 0x8000;
+    /** @type {CacheEntry} */
     const entry = getCacheEntry(pc);
     let target = entry.code(psx);
     if (target === entry) { target = entry.code(psx); } // first call only compiled
     return entry;
   };
 
+  /**
+   * @param {number} addr - RAM address
+   * @returns {number}
+   */
   const fracAt = (addr) => pgxp.fracAt(addr, map[(addr & 0x1fffff) >>> 2]);
 
   // a new instance each call (the later describes start from scratch)

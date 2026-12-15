@@ -105,6 +105,21 @@ mdlr('enge:psx:spu-voice', ({ include }) => {
   // -(8 - (rate & 3)) down. Exponential decrease scales the step by the
   // level; exponential increase slows down above 6000h. A rate with every
   // bit of `mask` set never ticks.
+  /**
+   * A volume envelope: the ADSR's or a volume sweep's.
+   * @typedef {object} Envelope
+   * @property {number} rate - The 7-bit shift:step value
+   * @property {boolean} decreasing
+   * @property {boolean} exponential
+   * @property {boolean} invert - A sweep of negative phase
+   * @property {number} step - What a tick adds to the level
+   * @property {number} increment - What a sample adds to the counter
+   * @property {number} counter - A tick is due when it reaches 8000h
+   * @property {boolean} stepped - Whether the last sample ticked
+   * @property {(rate: number, mask: number, decreasing: boolean, exponential: boolean, invert?: boolean) => void} reset - Starts a new phase
+   * @property {(level: number) => number} tick - One sample: the new level
+   */
+  /** @returns {Envelope} */
   const envelope = () => {
     const e = { rate: 0, decreasing: false, exponential: false, invert: false, step: 0, increment: 0, counter: 0, stepped: false };
     e.reset = (rate, mask, decreasing, exponential, invert = false) => {
@@ -209,6 +224,11 @@ mdlr('enge:psx:spu-voice', ({ include }) => {
 
   // a voice volume register: fixed (bits 0-14, times two) or a sweep from
   // the current volume
+  /**
+   * @param {number} data - The register's 16 bits
+   * @param {number} current - The volume now
+   * @param {Envelope} sweep - The side's volume sweep
+   */
   const setVolume = (data, current, sweep) => {
     if (!(data & 0x8000)) { return { level: ((data & 0x7fff) << 17) >> 16, sweeping: false }; }
     sweep.reset(data & 0x7f, 0x7f, (data & 0x2000) !== 0, (data & 0x4000) !== 0, (data & 0x1000) !== 0);
@@ -220,6 +240,7 @@ mdlr('enge:psx:spu-voice', ({ include }) => {
   const FILTER_NEG = [0, 0, -52, -55, -60];
 
   // decode the block at blockAddress into samples[3..30]
+  /** @param {Uint8Array} ram - The SPU's sound RAM */
   const decodeBlock = (ram) => {
     currentBlock = blockAddress;
     const shiftFilter = ram[blockAddress + 0];

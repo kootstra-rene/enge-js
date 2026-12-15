@@ -12,11 +12,15 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
   before(async () => { ({ gte } = include('enge:psx:gte')); });
 
   // C integer conversions
+  /** @param {number} v - a register value */
   const u32 = v => v >>> 0;
+  /** @param {number} v - a register value */
   const s32 = v => v | 0;
+  /** @param {number} v - a register value */
   const u16 = v => v & 0xffff;
   const s16 = v => (v << 16) >> 16;
   const u8 = v => v & 0xff;
+  /** @param {number} v - a register value */
   const s8 = v => (v << 24) >> 24;
 
   // common/hardware/cop2.h: command encoding
@@ -57,6 +61,7 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
   const COP2_GPL = (sf, lm) => COP2_OP(26, sf, 0, 0, 0, lm, COP2_FN_GPL);
 
   // gte.c helpers
+  /** @returns {void} */
   const gte_clear_flag = () => gte.set(32 + 31, 0);
   const gte_read_flag = () => u32(gte.get(32 + 31));
   const gte_set_identity_rotation = () => {

@@ -1,4 +1,30 @@
-mdlr('enge:psx:cdr', () => {
+mdlr('enge:psx:cdr', ({ include }) => {
+
+  include('[decl]enge:psx');
+
+  /**
+   * @typedef {object} RemoteFile - one file of a disc on the server, read in HTTP range chunks
+   * @property {string} url
+   * @property {number} size - in bytes
+   * @property {Map<number, Uint8Array>} chunks - the chunks held, by index
+   * @property {Map<number, Promise<Uint8Array>>} pending - the chunks being fetched, by index
+   */
+
+  /**
+   * @typedef {object} RemoteImage - a disc on the server: its files back to back
+   * @property {RemoteFile[]} files
+   * @property {number[]} fileSectors - the sectors of each file
+   * @property {Array<{ file: RemoteFile, chunkIndex: number }>} lru - the chunks held, least recently used first
+   */
+
+  /**
+   * @typedef {object} LocalImage - a disc read into memory: its files back to back
+   * @property {Uint8Array[]} files
+   * @property {number[]} fileSectors - the sectors of each file
+   * @property {number} sectors - in all
+   */
+
+  /** @typedef {{ file: RemoteFile, chunkIndex: number, done: boolean }} RemoteRead - the chunk a read waits for */
 
   const cdDebug = new URLSearchParams(window.location.search).has('debug-cd') ||
     window.localStorage.getItem('enge-debug-cdrom') === '1';
@@ -17,8 +43,11 @@ mdlr('enge:psx:cdr', () => {
   const remoteMaxChunks = 3;
   const remoteSectorSize = 2352;
   const remoteSector = new Uint8Array(remoteSectorSize);
+  /** @type {RemoteImage|undefined} */
   let remoteImage;
+  /** @type {LocalImage|undefined} */
   let localImage;
+  /** @type {RemoteRead|undefined} */
   let remoteRead;
   let debugSectorLogCount = 0;
   let debugReadSectors = 0;  // sectors logged since the last ReadN/ReadS (?debug-cd)
@@ -37,6 +66,11 @@ mdlr('enge:psx:cdr', () => {
   const discCommands = new Set([0x03, 0x06, 0x10, 0x11, 0x13, 0x14, 0x15, 0x16, 0x1A, 0x1B, 0x1E]);
 
   // Cue files are laid out back to back; maps an LBA to [fileIndex, fileSector].
+  /**
+   * @param {number[]} fileSectors - the sectors of each file
+   * @param {number} lba
+   * @returns {number[]|null}
+   */
   const locateSector = (fileSectors, lba) => {
     if (lba < 0) { return null; }
     for (let i = 0; i < fileSectors.length; ++i) {
@@ -46,6 +80,10 @@ mdlr('enge:psx:cdr', () => {
     return null;
   };
 
+  /**
+   * @param {RemoteFile} file
+   * @param {number} chunkIndex
+   */
   const touchRemoteChunk = (file, chunkIndex) => {
     const lru = remoteImage.lru;
     const index = lru.findIndex(entry => entry.file === file && entry.chunkIndex === chunkIndex);
@@ -53,6 +91,12 @@ mdlr('enge:psx:cdr', () => {
     lru.push({ file, chunkIndex });
   };
 
+  /**
+   * @param {RemoteFile} file
+   * @param {number} fileIndex - its index in the image, for the log
+   * @param {number} chunkIndex
+   * @returns {Promise<Uint8Array>} the chunk's bytes
+   */
   const fetchRemoteChunk = (file, fileIndex, chunkIndex) => {
     const cached = file.chunks.get(chunkIndex);
     if (cached) { return Promise.resolve(cached); }
@@ -144,7 +188,9 @@ mdlr('enge:psx:cdr', () => {
 
   const floor = a => a >> 0;
 
+  /** @param {number} i - 0-99 */
   const itob = i => floor(i / 10) * 16 + floor(i % 10);
+  /** @param {number} b - a BCD byte */
   const btoi = b => floor(b / 16) * 10 + floor(b % 16);
 
   // Seek time scales with head travel distance. Full-disc seek ~= 80ms (~2.7M cycles);
@@ -155,6 +201,7 @@ mdlr('enge:psx:cdr', () => {
   };
 
   const results = new Array(16);
+  /** @type {(...items: number[]) => number} */
   const pushResults = results.push.bind(results);
 
   const params = new Array(16);
@@ -167,6 +214,7 @@ mdlr('enge:psx:cdr', () => {
   const sl = [0.0, 0.0];
   const sr = [0.0, 0.0];
 
+  /** @param {number} data - a volume register's byte */
   const getCdVolume = (data) => ((data & 0xff) >>> 0) / 0x80;
 
   // The CD-ROM IRQ line is (flags & enable). I_STAT bit 2 is only set when
@@ -189,6 +237,7 @@ mdlr('enge:psx:cdr', () => {
     }
   };
 
+  /** @param {number} data - the flags to acknowledge */
   const acknowledgeInterrupt = (data) => {
     const before = irq;
     irq &= ~(data & 0x1F);
@@ -233,6 +282,7 @@ mdlr('enge:psx:cdr', () => {
     rearmCmdEvent();
   };
 
+  /** @param {PsxEvent} self */
   const completeCmd = (self) => {
     unsetEvent(self);
     if (irq & 0x1f) {
@@ -582,6 +632,10 @@ mdlr('enge:psx:cdr', () => {
   };
 
   // Returns true when the read event must not continue this tick.
+  /**
+   * @param {PsxEvent} self - the read event
+   * @param {number} result - what readSector answered
+   */
   const handleReadFailure = (self, result) => {
     if (result === READ_PENDING) {
       unsetEvent(self);
@@ -595,6 +649,7 @@ mdlr('enge:psx:cdr', () => {
     return false;
   };
 
+  /** @param {PsxEvent} self */
   const completeRead = (self) => {
     if (irq & 0x1f) {
       psx.updateEvent(self, 64);
@@ -677,9 +732,15 @@ mdlr('enge:psx:cdr', () => {
     }
   };
 
+  /** @type {PsxEvent} */
   const eventCmd = addEvent(0, completeCmd);
 
+  /** @type {PsxEvent} */
   const eventRead = addEvent(0, completeRead);
+  /**
+   * @param {number} e - cycles until the next sector
+   * @returns {PsxEvent}
+   */
   const setReadEvent = e => setEvent(eventRead, e);
 
   const openShell = () => {
@@ -703,9 +764,11 @@ mdlr('enge:psx:cdr', () => {
     statusCode |= 0x02;
   };
 
+  /** @type {PsxEvent} */
   const eventShell = addEvent(0, closeShell);
   unsetEvent(eventShell);
 
+  /** @param {number} data - the command byte */
   const command = (data) => {
     let nevtctrl = 0x0200;
 
@@ -1059,6 +1122,33 @@ mdlr('enge:psx:cdr', () => {
     ncmdread = 0;
   };
 
+  // Debug only: the first bytes a sector DMA wrote, and the names when it was a directory.
+  const logDmaPayload = (ramStart) => {
+    cdLog('DMA payload check', {
+      bytes: Array.from(map8.slice(ramStart, ramStart + 16), byte =>
+        (byte & 0xff).toString(16).padStart(2, '0')).join(' '),
+      text: String.fromCharCode(...Array.from(map8.slice(ramStart, ramStart + 8), byte => byte & 0xff))
+    });
+
+    // DMA starts at the sector payload (sector offset 24), so the
+    // directory begins at RAM offset zero rather than RAM + 24.
+    if (sectorEnd === 2072 && (map8[ramStart] & 0xff) === 0x30) {
+      const entries = [];
+      for (let offset = 0; offset < 2048;) {
+        const length = map8[ramStart + offset] & 0xff;
+        if (!length) { break; }
+        const nameLength = map8[ramStart + offset + 32] & 0xff;
+        const name = Array.from(map8.slice(
+          ramStart + offset + 33,
+          ramStart + offset + 33 + nameLength
+        ), byte => String.fromCharCode(byte & 0xff)).join('');
+        entries.push(name);
+        offset += length;
+      }
+      cdLog('DMA RAM directory entries', entries);
+    }
+  };
+
   const resetForNewImage = () => {
     headerRead = false;
     // With the shell open only the media is swapped; the controller keeps running.
@@ -1281,32 +1371,7 @@ mdlr('enge:psx:cdr', () => {
           map16[(addr & 0x001fffff) >> 1] = word;
           addr += 2;
         }
-        if (cdDebug && debugDmaLogCount <= 32) {
-          const ramStart = (addr - transferBytes) & 0x001fffff;
-          cdLog('DMA payload check', {
-            bytes: Array.from(map8.slice(ramStart, ramStart + 16), byte =>
-              (byte & 0xff).toString(16).padStart(2, '0')).join(' '),
-            text: String.fromCharCode(...Array.from(map8.slice(ramStart, ramStart + 8), byte => byte & 0xff))
-          });
-
-          // DMA starts at the sector payload (sector offset 24), so the
-          // directory begins at RAM offset zero rather than RAM + 24.
-          if (sectorEnd === 2072 && (map8[ramStart] & 0xff) === 0x30) {
-            const entries = [];
-            for (let offset = 0; offset < 2048;) {
-              const length = map8[ramStart + offset] & 0xff;
-              if (!length) { break; }
-              const nameLength = map8[ramStart + offset + 32] & 0xff;
-              const name = Array.from(map8.slice(
-                ramStart + offset + 33,
-                ramStart + offset + 33 + nameLength
-              ), byte => String.fromCharCode(byte & 0xff)).join('');
-              entries.push(name);
-              offset += length;
-            }
-            cdLog('DMA RAM directory entries', entries);
-          }
-        }
+        if (cdDebug && debugDmaLogCount <= 32) { logDmaPayload((addr - transferBytes) & 0x001fffff); }
         if (sectorIndex >= sectorEnd) {
           status &= ~0x40;
         }

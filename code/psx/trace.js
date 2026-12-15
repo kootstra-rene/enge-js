@@ -6,6 +6,10 @@ mdlr('enge:psx:trace', ({ include }) => {
   let lastLine = null;
   let gameCode = '';
 
+  /**
+   * @param {number} programCounter - the BIOS call vector: 0xa0, 0xb0 or 0xc0
+   * @param {number} functionId - the BIOS function number (register t1)
+   */
   function traceBiosCalls(programCounter, functionId) {
     switch (programCounter) {
       case 0xa0:
@@ -24,6 +28,7 @@ mdlr('enge:psx:trace', ({ include }) => {
     }
   }
 
+  /** @param {number} charCode - the character to print */
   function BIOS_std_out_putchar(charCode) {
     line += String.fromCharCode(charCode);
     if (charCode === 10 || charCode === 13) {

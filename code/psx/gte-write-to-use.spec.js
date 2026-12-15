@@ -2,6 +2,40 @@ mdlr('[test]enge:psx:gte-write-to-use', ({ include, test }) => {
 
   const { describe, it, xit, expect, before, after } = test;
 
+  /**
+   * @typedef {object} GteOutputs - the GTE outputs a cell compares (gte-latency-common.h)
+   * @property {number} rgb0
+   * @property {number} rgb1
+   * @property {number} rgb2
+   * @property {number} mac0
+   * @property {number} mac1
+   * @property {number} mac2
+   * @property {number} mac3
+   * @property {number} ir0
+   * @property {number} ir1
+   * @property {number} ir2
+   * @property {number} ir3
+   * @property {number} sxy0
+   * @property {number} sxy1
+   * @property {number} sxy2
+   * @property {number} sz0
+   * @property {number} sz1
+   * @property {number} sz2
+   * @property {number} sz3
+   * @property {number} flag
+   */
+
+  /**
+   * @typedef {object} Cell - one (command, input register) pair
+   * @property {string} label - the test's name
+   * @property {() => void} scene - sets the inputs of the command
+   * @property {boolean} ctrl - the register is a control register (CTC2)
+   * @property {number} reg - the register written
+   * @property {number} canary - the new value written
+   * @property {string} expect - the letter per N measured on the consoles
+   * @property {() => number} read - reads the register back
+   */
+
   // Ported from the nugget GTE write-to-use tests (https://github.com/
   // pcsx-redux/nugget, tests/gte-write-to-use, MIT), measured on SCPH-1000,
   // -1001, -5501 (two), -7001 and -9002 (RESULTS.md there).
@@ -24,7 +58,9 @@ mdlr('[test]enge:psx:gte-write-to-use', ({ include, test }) => {
 
   const { createMachine } = include('enge:psx:test-machine');
 
+  /** @param {number} v - a register value */
   const u32 = v => v >>> 0;
+  /** @param {number} v - a register value */
   const s32 = v => v | 0;
   const GWU_NMAX = 4, GWU_AMAX = 4;
 
@@ -103,8 +139,17 @@ mdlr('[test]enge:psx:gte-write-to-use', ({ include, test }) => {
     sz0: u32(gte.get(16)), sz1: u32(gte.get(17)), sz2: u32(gte.get(18)), sz3: u32(gte.get(19)),
     flag: u32(gte.get(32 + 31)),
   });
+  /**
+   * @param {GteOutputs} a - outputs of one run
+   * @param {GteOutputs} b - outputs of another run
+   */
   const results_equal = (a, b) => FIELDS.every(f => a[f] === b[f]);
   // the written data register left out of the comparison
+  /**
+   * @param {GteOutputs} r - outputs of a run
+   * @param {Cell} c - the cell that ran
+   * @returns {GteOutputs}
+   */
   const mask = (r, c) => {
     if (c.ctrl || !(c.reg in DATA_FIELD)) return r;
     return { ...r, [DATA_FIELD[c.reg]]: 0 };

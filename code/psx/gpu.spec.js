@@ -16,11 +16,27 @@ mdlr('[test]enge:psx:gpu', ({ include, test }) => {
 
   let gpu;
 
+  /**
+   * @param {number} word - a GP0 command or data word
+   * @returns {void}
+   */
   const gp0 = word => gpu.wr32r1810(word >> 0);
+  /**
+   * @param {number} word - a GP1 command word
+   * @returns {void}
+   */
   const gp1 = word => gpu.wr32r1814(word >> 0);
   const stat = () => gpu.rd32r1814() >>> 0;
 
+  /**
+   * @param {number} value - the texpage bits of GP0(E1h)
+   * @returns {void}
+   */
   const writeE1 = value => gp0(0xe1000000 | value);
+  /**
+   * @param {boolean} allow - whether GP0(E1h) bit 11 may disable texturing
+   * @returns {void}
+   */
   const allowTextureDisable = allow => gp1(0x09000000 | (allow ? 1 : 0));
 
   // POLY_FT4 (GP0 2Ch) 32x32 at 0,0 with the given texpage

@@ -36,12 +36,15 @@ mdlr('enge:psx:spu-reverb', ({ include }) => {
   let vLIN;
   let vRIN;
 
+  /** @type {DataView} */
   let memory;
   let bufferAddress;
   let left;
   let right;
 
+  /** @param {number} d - A register's 16 bits */
   const s16 = d => (d << 16) >> 16;
+  /** @param {number} d - A register's 16 bits, an address in units of 8 bytes */
   const u16d8 = d => (d << 16) >>> 13;
 
   const writeHandlers = new Map([
@@ -84,14 +87,29 @@ mdlr('enge:psx:spu-reverb', ({ include }) => {
 
   const registers = new Map();
 
+  /** @param {number} addr - A byte offset in the reverb buffer */
   const loc = addr => mBASE + (bufferAddress + addr) % (0x80000 - mBASE);
+  /**
+   * @param {number} data
+   * @returns {number} Clamped to a signed 16-bit sample
+   */
   const saturate = data => data < -32768 ? -32768 : data > 32767 ? 32767 : data;
 
+  /**
+   * @param {number} addr - A byte offset in the reverb buffer
+   * @returns {number}
+   */
   const rd16 = addr => memory.getInt16(loc(addr), true);
+  /**
+   * @param {number} addr - A byte offset in the reverb buffer
+   * @param {number} data - A sample
+   */
   const wr16 = (addr, data) => memory.setInt16(loc(addr), saturate(data), true);
 
+  /** @param {number} data */
   const norm = data => Math.round(data / 0x8000);
 
+  /** @param {number} sample - The mixed left input */
   const reverbLeft = sample => {
     // ___Input from Mixer(Input volume multiplied with incoming data)_____________
     // Lin = vLIN * LeftInput;from any channels that have Reverb enabled
@@ -121,6 +139,7 @@ mdlr('enge:psx:spu-reverb', ({ include }) => {
     return left = norm(Lout * vLOUT) / 0x8000;
   };
 
+  /** @param {number} sample - The mixed right input */
   const reverbRight = sample => {
     // ___Input from Mixer(Input volume multiplied with incoming data)_____________
     // Rin = vRIN * RightInput;from any channels that have Reverb enabled
@@ -153,13 +172,29 @@ mdlr('enge:psx:spu-reverb', ({ include }) => {
   };
 
   return {
+    /**
+     * Runs the reverb for one sample: the left side on even samples, the right on odd ones.
+     * @param {number} sampleIndex - The SPU's sample count
+     * @param {number} sampleLeft - The left input to the reverb
+     * @param {number} sampleRight - The right input to the reverb
+     * @param {DataView} ram - The SPU's sound RAM, which holds the reverb buffer
+     * @returns {number[]} The reverb's left and right output
+     */
     advance: (sampleIndex, sampleLeft, sampleRight, ram) => {
       memory = ram;
       return (sampleIndex & 1) ? [left, reverbRight(sampleRight)] : [reverbLeft(sampleLeft), right];
     },
+    /**
+     * @param {number} addr - The register's address
+     * @returns {number} Its value as last written
+     */
     rd16: (addr) => {
       return registers.get(addr) ?? 0;
     },
+    /**
+     * @param {number} addr - The register's address
+     * @param {number} data - The 16 bits written
+     */
     wr16: (addr, data) => {
       registers.set(addr, data & 0xffff);
       writeHandlers.get(addr)(data);

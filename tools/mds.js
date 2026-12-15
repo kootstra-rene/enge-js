@@ -6,11 +6,39 @@ mdlr('enge:tools:mds', ({ include }) => {
   const TRACK_AUDIO = 0x9;
   const TRACK_MODE1 = 0xA;
 
+  /**
+   * @typedef {object} MdsTrack - a track of an MDS descriptor
+   * @property {number} number - 1-99
+   * @property {number} mode - the track type, e.g. TRACK_AUDIO
+   * @property {number} control - the Q subchannel's control bits
+   * @property {number} sectorSize - in the MDF, subchannel included
+   * @property {number} subchannelSize - the subchannel bytes of each sector, 0 or 96
+   * @property {number} startSector - the LBA of index 01
+   * @property {number} startOffset - where its sectors start in the MDF
+   * @property {number} pregap - in sectors
+   * @property {number} length - in sectors
+   * @property {string|null} filename - the image file, as the descriptor names it
+   */
+
+  /**
+   * @typedef {object} MdsSession - a session of an MDS descriptor
+   * @property {number} number
+   * @property {number} start - its first LBA
+   * @property {number} end - its last LBA
+   * @property {MdsTrack[]} tracks - by number
+   */
+
+  /** @param {Uint8Array|ArrayBuffer} data */
   function view(data) {
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
     return { bytes, dv: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) };
   }
 
+  /**
+   * @param {Uint8Array} bytes
+   * @param {number} offset - where the zero-terminated string starts
+   * @param {boolean} wide - UTF-16 instead of bytes
+   */
   function readString(bytes, offset, wide) {
     let text = '';
     if (wide) {
@@ -26,7 +54,10 @@ mdlr('enge:tools:mds', ({ include }) => {
     return text;
   }
 
-  // Parses an MDS descriptor and returns its sessions and tracks
+  /**
+   * Parses an MDS descriptor and returns its sessions and tracks
+   * @param {Uint8Array|ArrayBuffer} data - the MDS file
+   */
   function parse(data) {
     const { bytes, dv } = view(data);
     if (bytes.length < 0x58 || readString(bytes.subarray(0, 16), 0, false) !== 'MEDIA DESCRIPTOR') {
@@ -42,6 +73,7 @@ mdlr('enge:tools:mds', ({ include }) => {
     const sessions = [];
     for (let s = 0; s < sessionCount; s++) {
       const so = sessionsOffset + s * 24;
+      /** @type {MdsSession} */
       const session = {
         number: dv.getUint16(so + 8, true),
         start: dv.getInt32(so + 0, true),
@@ -88,18 +120,28 @@ mdlr('enge:tools:mds', ({ include }) => {
     return { version, mediumType, sessions };
   }
 
+  /**
+   * @param {MdsTrack} track
+   * @param {number} mainSize - the sector size without subchannel
+   */
   function cueType(track, mainSize) {
     if (track.mode === TRACK_AUDIO) { return 'AUDIO'; }
     if (track.mode === TRACK_MODE1) { return `MODE1/${mainSize}`; }
     return `MODE2/${mainSize}`;
   }
 
+  /** @param {number} sectors */
   function msf(sectors) {
     const pad = value => String(value).padStart(2, '0');
     return `${pad(Math.floor(sectors / 4500))}:${pad(Math.floor(sectors / 75) % 60)}:${pad(sectors % 75)}`;
   }
 
-  // Converts an MDS descriptor + MDF image into a single BIN image with a matching CUE sheet
+  /**
+   * Converts an MDS descriptor + MDF image into a single BIN image with a matching CUE sheet
+   * @param {Uint8Array|ArrayBuffer} mdsData - the MDS file
+   * @param {Uint8Array|ArrayBuffer} mdfData - the MDF file
+   * @param {string} binName - what the CUE sheet calls the BIN
+   */
   function convert(mdsData, mdfData, binName) {
     const descriptor = parse(mdsData);
     const mdf = mdfData instanceof Uint8Array ? mdfData : new Uint8Array(mdfData);

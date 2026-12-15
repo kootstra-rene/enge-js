@@ -93,6 +93,22 @@ mdlr('enge:tools:unecm', ({ include }) => {
     }
   }
 
+  // Reads one block header: its type, its count less one (0xFFFFFFFF ends the file), and where its data starts
+  function blockHeader(input, offset, uneof) {
+    if (offset >= input.length) { throw uneof(); }
+    let c = input[offset++];
+    let bits = 5;
+    const type = c & 3;
+    let num = (c >> 2) & 0x1F;
+    while (c & 0x80) {
+      if (offset >= input.length) { throw uneof(); }
+      c = input[offset++];
+      if (bits < 32) { num = (num | ((c & 0x7F) << bits)) >>> 0; }
+      bits += 7;
+    }
+    return { type, num, offset };
+  }
+
   // Walks the ECM block headers; calls onBlock(type, count, offset) and returns final offset
   function parseBlocks(input, onBlock) {
     if (input.length < 4 || input[0] !== 0x45 || input[1] !== 0x43 || input[2] !== 0x4D || input[3] !== 0x00) {
@@ -102,17 +118,10 @@ mdlr('enge:tools:unecm', ({ include }) => {
     const inputSizes = [0, 0x803, 0x804, 0x918];
     let offset = 4;
     for (;;) {
-      if (offset >= input.length) { throw uneof(); }
-      let c = input[offset++];
-      let bits = 5;
-      const type = c & 3;
-      let num = (c >> 2) & 0x1F;
-      while (c & 0x80) {
-        if (offset >= input.length) { throw uneof(); }
-        c = input[offset++];
-        if (bits < 32) { num = (num | ((c & 0x7F) << bits)) >>> 0; }
-        bits += 7;
-      }
+      const header = blockHeader(input, offset, uneof);
+      const { type } = header;
+      let num = header.num;
+      offset = header.offset;
       if (num === 0xFFFFFFFF) { break; }
       num++;
       if (num >= 0x80000000) { throw new Error('Corrupt ECM file!'); }
@@ -126,6 +135,7 @@ mdlr('enge:tools:unecm', ({ include }) => {
   }
 
   // Decodes an ECM image (ArrayBuffer or Uint8Array) and returns the raw image as Uint8Array
+  /** @param {ArrayBuffer|Uint8Array} data - an ECM image */
   function decode(data) {
     const input = data instanceof Uint8Array ? data : new Uint8Array(data);
 
@@ -189,6 +199,7 @@ mdlr('enge:tools:unecm', ({ include }) => {
     return output;
   }
 
+  /** @param {ArrayBuffer|Uint8Array} data - a file that may be an ECM image */
   function isEcm(data) {
     const input = data instanceof Uint8Array ? data : new Uint8Array(data);
     return input.length >= 4 && input[0] === 0x45 && input[1] === 0x43 && input[2] === 0x4D && input[3] === 0x00;

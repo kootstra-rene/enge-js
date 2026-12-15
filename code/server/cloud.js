@@ -3,10 +3,12 @@ mdlr('enge:server:cloud', ({ include }) => {
   const fs = include('[node]fs/promises');
   const path = include('[node]path');
   const { httpError, send, sendText } = include('enge:server:files');
+  include('[decl]enge:server');
 
   const MAX_STATE_BYTES = 32 * 1024 * 1024;
   const MEMORY_CARD_BYTES = 128 * 1024;
 
+  /** @param {Buffer} data - The save state's bytes */
   const validateState = (data) => {
     try {
       JSON.parse(data.toString('utf8'));
@@ -15,6 +17,7 @@ mdlr('enge:server:cloud', ({ include }) => {
     }
   };
 
+  /** @param {Buffer} data - The memory card's bytes */
   const validateMemoryCard = (data) => {
     if (data.length !== MEMORY_CARD_BYTES) {
       throw httpError(400, 'Memory card must be exactly 128 KB');
@@ -28,6 +31,12 @@ mdlr('enge:server:cloud', ({ include }) => {
     { route: '/api/memorycard-2', status: 'memorycard2', file: 'memorycard-2.mcr', ...MEMORY_CARD },
   ];
 
+  /**
+   * @param {Stream} stream - The request's
+   * @param {Headers} headers - The request's
+   * @param {number} limit - The most bytes it may have
+   * @returns {Promise<Buffer>} The body
+   */
   const readBody = async (stream, headers, limit) => {
     const declaredLength = Number(headers['content-length']);
     if (!Number.isSafeInteger(declaredLength) || declaredLength < 0 || declaredLength > limit) {
@@ -57,8 +66,16 @@ mdlr('enge:server:cloud', ({ include }) => {
     await fs.rename(temporary, file);
   };
 
+  /**
+   * @param {string} file
+   * @returns {Promise<boolean>}
+   */
   const exists = (file) => fs.access(file).then(() => true, () => false);
 
+  /**
+   * @param {Router} router - The server's, which gets the routes
+   * @param {string} cloudRoot - The folder the saves are in
+   */
   const addCloudRoutes = (router, cloudRoot) => {
     router.get('/api/status', async ({ stream }) => {
       const found = await Promise.all(TARGETS.map(async ({ status, file }) => [status, await exists(path.join(cloudRoot, file))]));

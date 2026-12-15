@@ -1,5 +1,16 @@
 mdlr('enge:psx:test-asm', () => {
 
+  /** @typedef {Object<string, number>} Labels - symbols by name, with their address or value */
+  /** @typedef {Object<string, number[]>} LocalLabels - addresses of each numeric label (1:, 2:, ...) */
+  /** @typedef {(text: string) => number} ValueOf - the value of an expression at an instruction's address */
+  /**
+   * @typedef {object} Assembly - assembled code
+   * @property {number[]} words - the instruction words
+   * @property {Labels} labels - the labels and symbols
+   * @property {number} origin - address of the first word
+   * @property {number} end - address after the last word
+   */
+
   // A small MIPS I assembler for the specs, so hardware tests written in
   // assembly can be kept close to their original source.
   //
@@ -61,9 +72,17 @@ mdlr('enge:psx:test-asm', () => {
     avsz4: 0x168002e, ncct: 0x118043f, gpf: 0x0190003d, gpf12: 0x0198003d, gpl: 0x01a0003e, gpl12: 0x01a8003e,
   };
 
+  /**
+   * @param {string} text - assembly source
+   * @returns {string}
+   */
   const stripComments = text => text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(#|\/\/).*$/gm, '');
 
   // split "a, b, c" on commas outside parentheses
+  /**
+   * @param {string} text - the operands of a statement
+   * @returns {string[]}
+   */
   const operands = text => {
     const out = [];
     let depth = 0, current = '';
@@ -77,6 +96,11 @@ mdlr('enge:psx:test-asm', () => {
     return out;
   };
 
+  /**
+   * @param {string} source - MIPS assembly
+   * @param {number} [origin] - address of the first instruction
+   * @returns {Assembly}
+   */
   const assemble = (source, origin = 0) => {
     origin >>>= 0;
     const labels = {};
@@ -145,6 +169,13 @@ mdlr('enge:psx:test-asm', () => {
     return { words, labels, origin, end: origin + 4 * words.length };
   };
 
+  /**
+   * @param {string} text - an expression
+   * @param {Labels} labels - the symbols it can use
+   * @param {number} [here] - address of the instruction, for `.` and local labels
+   * @param {LocalLabels} [locals] - the numeric labels
+   * @returns {number}
+   */
   const evaluate = (text, labels, here, locals = {}) => {
     text = text.trim();
     let m;
@@ -164,20 +195,32 @@ mdlr('enge:psx:test-asm', () => {
       let body = term.replace(/^[+-]/, '');
       const not = body.startsWith('~');
       if (not) { body = body.slice(1); }
-      let v;
-      if (body.includes('*')) { v = body.split('*').reduce((p, f) => p * evaluate(f, labels, here, locals), 1); }
-      else if (/^(0x[0-9a-f]+|\d+)$/i.test(body)) { v = Number(body); }
-      else if (body === '.' && here !== undefined) { v = here; }
-      else if ((m = /^(\d+)([fb])$/.exec(body)) && locals[m[1]]) {
-        const defs = locals[m[1]];
-        v = m[2] === 'f' ? defs.find(a => a > here) : defs.filter(a => a <= here).pop();
-        if (v === undefined) { throw new Error(`no local label ${body}`); }
-      }
-      else if (Object.prototype.hasOwnProperty.call(labels, body)) { v = labels[body]; }
-      else { throw new Error(`unknown symbol: ${body}`); }
-      sum += sign * v;
+      sum += sign * termValue(body, labels, here, locals);
     }
     return sum;
+  };
+
+  /**
+   * The value of one term of an expression: a product, a number, `.`, a local label or a symbol.
+   * @param {string} body - the term without its sign
+   * @param {Labels} labels - the symbols it can use
+   * @param {number} [here] - address of the instruction, for `.` and local labels
+   * @param {LocalLabels} [locals] - the numeric labels
+   * @returns {number}
+   */
+  const termValue = (body, labels, here, locals = {}) => {
+    if (body.includes('*')) { return body.split('*').reduce((p, f) => p * evaluate(f, labels, here, locals), 1); }
+    if (/^(0x[0-9a-f]+|\d+)$/i.test(body)) { return Number(body); }
+    if (body === '.' && here !== undefined) { return here; }
+    const m = /^(\d+)([fb])$/.exec(body);
+    if (m && locals[m[1]]) {
+      const defs = locals[m[1]];
+      const v = m[2] === 'f' ? defs.find(a => a > here) : defs.filter(a => a <= here).pop();
+      if (v === undefined) { throw new Error(`no local label ${body}`); }
+      return v;
+    }
+    if (Object.prototype.hasOwnProperty.call(labels, body)) { return labels[body]; }
+    throw new Error(`unknown symbol: ${body}`);
   };
 
   const isConstant = text => /^[+-]?~?(0x[0-9a-f]+|\d+)$/i.test(text.trim());
@@ -195,7 +238,22 @@ mdlr('enge:psx:test-asm', () => {
     }
   };
 
+  /**
+   * @param {number} rs - source register
+   * @param {number} rt - target register
+   * @param {number} rd - destination register
+   * @param {number} sa - shift amount
+   * @param {number} funct - function code
+   * @returns {number} the R-type instruction word
+   */
   const R = (rs, rt, rd, sa, funct) => ((rs << 21) | (rt << 16) | (rd << 11) | (sa << 6) | funct) >>> 0;
+  /**
+   * @param {number} op - opcode
+   * @param {number} rs - source register
+   * @param {number} rt - target register
+   * @param {number} imm - 16-bit immediate
+   * @returns {number} the I-type instruction word
+   */
   const I = (op, rs, rt, imm) => ((op << 26) | (rs << 21) | (rt << 16) | (imm & 0xffff)) >>> 0;
 
   const parseMem = text => {
@@ -210,6 +268,15 @@ mdlr('enge:psx:test-asm', () => {
     throw new Error(`not a coprocessor register: ${text}`);
   };
 
+  /**
+   * @param {string} mnemonic - the instruction, lower case
+   * @param {string[]} args - its operands
+   * @param {number} pc - its address
+   * @param {ValueOf} value - evaluates an operand
+   * @param {string} line - the statement, for errors
+   * @param {number} [size] - its size in words
+   * @returns {number[]} the instruction words
+   */
   const encode = (mnemonic, args, pc, value, line, size = sizeOf(mnemonic, args)) => {
     const imm16 = (text) => {
       const v = value(text);

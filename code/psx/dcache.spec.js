@@ -577,6 +577,10 @@ mdlr('[test]enge:psx:dcache', ({ include, test }) => {
     m?.dispose();
   });
 
+  /**
+   * @param {number} v - a 32-bit value
+   * @returns {string}
+   */
   const hex = v => (v >>> 0).toString(16).padStart(8, '0');
   const dump = () => {
     m.call(p.dcache_dump_scratchpad, DUMP);

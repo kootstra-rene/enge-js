@@ -26,6 +26,10 @@ mdlr('[test]enge:psx:rec-smc', ({ include, test }) => {
   const load = (addr, words) => words.forEach((word, i) => { map[(addr >>> 2) + i] = word; });
 
   // Run the block at pc (compiling it first when needed) and return the target.
+  /**
+   * @param {number} pc - address of the block
+   * @returns {CacheEntry} the block to run next
+   */
   const run = (pc) => {
     let entry = getCacheEntry(pc);
     let target = entry.code(psx);

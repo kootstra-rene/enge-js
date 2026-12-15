@@ -24,8 +24,21 @@ mdlr('[test]enge:psx:dma-hardware', ({ include, test }) => {
   after(async () => { m?.dispose(); });
 
   const r32 = addr => m.read32(addr) >>> 0;
+  /**
+   * @param {number} addr - CPU address
+   * @param {number} value - the word written
+   * @returns {void}
+   */
   const w32 = (addr, value) => m.write32(addr, value >> 0);
+  /**
+   * @param {number} v - GP1 command
+   * @returns {void}
+   */
   const sendGPUStatus = v => w32(GPU_STATUS, v);
+  /**
+   * @param {number} v - GP0 word
+   * @returns {void}
+   */
   const sendGPUData = v => w32(GPU_DATA, v);
 
   // while (cond()) poll; gives up after `cycles`
@@ -74,6 +87,7 @@ mdlr('[test]enge:psx:dma-hardware', ({ include, test }) => {
     };
   };
 
+  /** @param {number} v - a word */
   const hex = v => '0x' + (v >>> 0).toString(16).padStart(8, '0');
   const asHex = r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, k === 'timeout' || k === 'exceptions' ? v : hex(v)]));
 

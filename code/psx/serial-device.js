@@ -2,6 +2,8 @@ mdlr('enge:psx:serial-device', ({ include }) => {
 
   const { encode } = include('core:base64');
 
+  include('[decl]enge:psx');
+
   const memory = new Uint8Array(128 * 1024);
   const writeBuffer = new Uint8Array(128);
 
@@ -33,16 +35,22 @@ mdlr('enge:psx:serial-device', ({ include }) => {
     hi: 0xff,
     lx: 0x80, ly: 0x80, rx: 0x80, ry: 0x80,
     get analogMode() { return dualShock && analog; },
+    /** @param {string} value - 'analog' for a DualShock, else digital */
     setControllerMode: function (value) {
       dualShock = value === "analog";
       analog = dualShock;
       config = false;
       rumbleMap.fill(0xff);
     },
+    /**
+     * @param {number} deviceId - the port's number, 0 or 1
+     * @returns {SerialDevice} this device
+     */
     setId: function (deviceId) {
       id = deviceId;
       return this;
     },
+    /** @param {Uint8Array} buffer - the card's 128 KB */
     setMemoryCard: buffer => {
       for (let i = 0; i < buffer.length; ++i) {
         memory[i] = buffer[i];
@@ -56,6 +64,7 @@ mdlr('enge:psx:serial-device', ({ include }) => {
       response = [];
       received = [];
     },
+    /** @param {number} byte - the command */
     buildMemCardResponse: byte => {
       mode = byte;
       switch (byte) {
@@ -72,6 +81,7 @@ mdlr('enge:psx:serial-device', ({ include }) => {
           break;
       }
     },
+    /** @param {number} byte - the command */
     buildControllerResponse: function (byte) {
       mode = byte;
       commandConfig = config;
@@ -97,6 +107,10 @@ mdlr('enge:psx:serial-device', ({ include }) => {
         default: response.push(0xff); break;
       }
     },
+    /**
+     * @param {number} byte - what the console sends
+     * @returns {number} what the device sends back
+     */
     sendReceiveByte: byte => {
       const index = received.length;
       if (dualShock && index === 2) {

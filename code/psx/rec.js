@@ -1,9 +1,53 @@
 mdlr('enge:psx:rec', ({ include }) => {
 
+  include('[decl]enge:psx');
+
+  /**
+   * @typedef {object} PendingLoad - a load whose register write waits one instruction
+   * @property {number} reg - the register the load writes
+   * @property {string} tmp - name of the compiled constant that holds the value
+   */
+  /**
+   * @typedef {object} RecState - what the compiler knows of the instruction it compiles
+   * @property {number} pc - address of the instruction
+   * @property {number} rt - rt field of the instruction
+   * @property {number} rs - rs field of the instruction
+   * @property {number} rd - rd field of the instruction
+   * @property {boolean} stop - the block ends after this instruction (and its delay slot)
+   * @property {boolean} break - the instruction is a break
+   * @property {boolean} syscall - the instruction is a syscall
+   * @property {boolean} cause - the instruction writes cop0 cause
+   * @property {boolean} sr - the instruction writes cop0 sr
+   * @property {number} cycles - instructions compiled so far in the block
+   * @property {boolean} skipNext - the block does not fall through to the next address
+   * @property {boolean} sync - the block must end here to sync with the hardware
+   * @property {boolean} first - the instruction is the first of the block
+   * @property {number} loadSeq - counter for names of compiled temporaries
+   * @property {PendingLoad | null} pendingLoad - load of the previous instruction, still to write
+   * @property {PendingLoad | null} newLoad - load of this instruction
+   * @property {number} wreg - register this instruction writes, 0 for none
+   * @property {CacheEntry | null} entry - the block being compiled
+   * @property {number} branchTarget - address the block jumps to
+   * @property {boolean} jump - the block ends in a jump
+   * @property {number} entryPC - address of the block's first instruction
+   * @property {number} [opcode] - the instruction word
+   * @property {(r: number) => string} reg - compiled code of a register read
+   * @property {() => void} clear - resets the state for a new block
+   */
+  /** @typedef {(rec: RecState, opc: number) => string | undefined} InstructionCompiler - compiled code of one instruction */
+
   // the time of a GTE access, in instructions: the block's start clock plus
   // the instruction's place in the block (see gte.js, write-to-use delays)
+  /**
+   * @param {RecState} rec - the compiler state
+   * @returns {string}
+   */
   const gteAt = rec => 'psx.clock + ' + (((rec.pc - rec.entryPC) >>> 2) >>> 0);
 
+  /**
+   * @param {number} opcode - the instruction word
+   * @returns {string}
+   */
   const getOF = (opcode) => {
     const offset = ((opcode << 16) >> 16);
     return `(${offset} + ${getRS()}) & 0x01ffffff`;
@@ -14,6 +58,11 @@ mdlr('enge:psx:rec', ({ include }) => {
   const getRT = () => {
     return state.reg(state.rt);
   }
+  /**
+   * @param {number} nr - register to write, 0 for none
+   * @param {string} value - compiled code of the value
+   * @returns {string}
+   */
   const setReg = (nr, value) => {
     if (nr) { state.wreg = nr; }
     return (nr ? state.reg(nr) + ' = ' : '') + `${value};`;
@@ -23,6 +72,11 @@ mdlr('enge:psx:rec', ({ include }) => {
   // The value is computed now but committed to the GPR one instruction later
   // (see compileInstruction), so the delay-slot instruction sees the OLD
   // register value, matching real R3000 behaviour.
+  /**
+   * @param {number} nr - register to load, 0 for none
+   * @param {string} value - compiled code of the value
+   * @returns {string}
+   */
   const setLoad = (nr, value) => {
     if (!nr) { return `${value};`; }
     const tmp = `_ld${state.loadSeq++}`;
@@ -34,6 +88,10 @@ mdlr('enge:psx:rec', ({ include }) => {
   // that is still in flight is forwarded instead of the stale GPR: from the
   // previous instruction, or (first instruction of a block) from the load
   // deferred across the block boundary in _dr/_dv.
+  /**
+   * @param {number} nr - the register
+   * @returns {string}
+   */
   const getLoadBase = (nr) => {
     if (state.pendingLoad && state.pendingLoad.reg === nr) { return state.pendingLoad.tmp; }
     if (state.first) { return `(_dr === ${nr} ? _dv : ${state.reg(nr)})`; }
@@ -42,10 +100,13 @@ mdlr('enge:psx:rec', ({ include }) => {
 
   // PGXP hooks are only generated when the pgxp module is loaded and enabled
   // (?pgxp in the URL); otherwise the compiled code is unchanged.
+  /** @returns {boolean} */
   const pgxpOn = () => typeof pgxp !== 'undefined' && pgxp.enabled;
   // ?pgxp=cpu: ALU instructions carry fractions too (see PGXP_ALU below)
+  /** @returns {boolean} */
   const pgxpCpu = () => pgxpOn() && pgxp.cpu;
   // ?debug-pgxp: stores also report their kind and instruction address
+  /** @returns {boolean} */
   const pgxpDebug = () => pgxpOn() && pgxp.debug;
   // word containing a masked address, like wordOf() in pgxp.js
   const pgxpWord = (a) => `(${a} < 0x00800000 ? map[(${a} & 0x001fffff) >>> 2] : map[${a} >>> 2])`;
@@ -61,6 +122,10 @@ mdlr('enge:psx:rec', ({ include }) => {
 
   // PGXP: `addu rd, rs, zero` / `or rd, rs, zero` (and the mirrored forms)
   // are register moves; carry the sub-pixel fraction along with the value.
+  /**
+   * @param {RecState} rec - the compiler state
+   * @returns {string}
+   */
   const pgxpMove = (rec) => {
     if (!pgxpOn() || pgxpCpu() || !rec.rd) { return ''; }
     if (rec.rt === 0) { return `\npgxp.move(${rec.rd}, ${rec.rs});`; }
@@ -68,6 +133,12 @@ mdlr('enge:psx:rec', ({ include }) => {
     return '';
   };
 
+  /**
+   * @param {number} pc - address of the block
+   * @param {string} code - compiled code of the block's body
+   * @param {number[]} jumps - addresses the block can jump to
+   * @returns {BlockCode}
+   */
   const createFunction = (pc, code, jumps) => {
     const lines = [
       "  return function $" + hex(pc).toUpperCase() + "(psx) { ++calls;\n    " + code.replace(/[\r\n]/g, '\n    ') + "\n  }"
@@ -83,6 +154,7 @@ mdlr('enge:psx:rec', ({ include }) => {
     return generator();
   }
 
+  /** @type {Object<string, InstructionCompiler>} */
   const rec = {
     '02': (rec, opc) => {
       rec.stop = true;
@@ -519,6 +591,12 @@ mdlr('enge:psx:rec', ({ include }) => {
   }
   // PGXP: LH/LHU through a temporary address; the fraction of that half of
   // the word becomes the x half of rt (after the load delay, like LW)
+  /**
+   * @param {RecState} rec - the compiler state
+   * @param {number} opc - the instruction word
+   * @param {(a: string) => string} load - compiled code of the load from address a
+   * @returns {string}
+   */
   function pgxpHalfLoad(rec, opc, load) {
     const a = `_pa${state.loadSeq++}`;
     const code = `const ${a} = ${getOF(opc)};\n` + setLoad(rec.rt, load(a));
@@ -574,6 +652,10 @@ mdlr('enge:psx:rec', ({ include }) => {
     recmap[i] = rec[`${hex(i, 2).toUpperCase()}`] || rec.invalid;
   }
 
+  /**
+   * @param {RecState} state - the compiler state
+   * @param {(string | undefined)[]} lines - compiled code, one instruction per line
+   */
   function compileInstruction(state, lines) {
     const iwordIndex = getCacheIndex(state.pc);
     const opcode = map[iwordIndex >> 2];
@@ -612,6 +694,7 @@ mdlr('enge:psx:rec', ({ include }) => {
     }
   }
 
+  /** @type {RecState} */
   const state = {
     'pc': 0,
     'rt': 0,
@@ -657,6 +740,10 @@ mdlr('enge:psx:rec', ({ include }) => {
     }
   };
 
+  /**
+   * @param {CacheEntry} entry - the block to compile
+   * @returns {(string | undefined)[]}
+   */
   const compileBlockLines = (entry) => {
     const pc = entry.pc >>> 0;
     state.clear();
@@ -722,6 +809,10 @@ mdlr('enge:psx:rec', ({ include }) => {
     return lines;
   }
 
+  /**
+   * @param {CacheEntry} entry - the block to compile
+   * @returns {BlockCode}
+   */
   const compileBlock = (entry) => {
     const pc = entry.pc >>> 0;
     let lines = compileBlockLines(entry).join('\n').split('\n');
@@ -747,6 +838,7 @@ mdlr('enge:psx:rec', ({ include }) => {
     return createFunction(pc, lines.filter(a => a).join('\n'), jumps);
   }
 
+  /** @type {Map<number, CacheEntry>} */
   const cached = new Map();
 
   // ---------------------------------------------------------------------------
@@ -771,12 +863,18 @@ mdlr('enge:psx:rec', ({ include }) => {
   const CODE_LINE_SHIFT = 8;
   const CODE_LINE_SIZE = 1 << CODE_LINE_SHIFT;
   const codeWords = new Uint8Array(RAM_SIZE >>> 2);
+  /** @type {CacheEntry[][]} */
   const lineBlocks = new Array(RAM_SIZE >>> CODE_LINE_SHIFT);
   for (let i = 0; i < lineBlocks.length; ++i) { lineBlocks[i] = []; }
 
   let recompiles = 0;
   let invalidations = 0;
 
+  /**
+   * @param {CacheEntry} entry - the compiled block
+   * @param {number} start - start of the RAM range it covers
+   * @param {number} end - end of that range, exclusive
+   */
   function registerBlock(entry, start, end) {
     if (entry.end) { unregisterBlock(entry); }
     if (end <= start) { end = start + 4; }
@@ -790,6 +888,7 @@ mdlr('enge:psx:rec', ({ include }) => {
     codeWords.fill(1, start >>> 2, end >>> 2);
   }
 
+  /** @param {CacheEntry} entry - the compiled block */
   function unregisterBlock(entry) {
     const firstLine = entry.start >>> CODE_LINE_SHIFT;
     const lastLine = (entry.end - 1) >>> CODE_LINE_SHIFT;
@@ -836,11 +935,16 @@ mdlr('enge:psx:rec', ({ include }) => {
   }
 
   // Called by mmu.js when a store hits a word flagged in codeWords.
+  /** @param {number} addr - RAM address of the written word */
   function invalidateCodeWord(addr) {
     const word = addr & (RAM_SIZE - 4);
     invalidateRange(word, word + 4);
   }
 
+  /**
+   * @param {number} pc - an address
+   * @returns {number} the address without its segment bits, RAM mirrors folded
+   */
   function getCacheIndex(pc) {
     let ipc = pc & 0x01ffffff;
     if (ipc < 0x800000) { ipc &= 0x1fffff; }
@@ -848,6 +952,10 @@ mdlr('enge:psx:rec', ({ include }) => {
   }
 
   let clears = 0;
+  /**
+   * @param {number} addr - start of the written memory
+   * @param {number} size - its size in bytes
+   */
   function clearCodeCache(addr, size) {
     const ibase = getCacheIndex(addr) & ~3;
     const iend = getCacheIndex(addr) + size;
@@ -868,12 +976,20 @@ mdlr('enge:psx:rec', ({ include }) => {
     ++clears;
   }
 
+  /**
+   * @this {CacheEntry}
+   * @returns {CacheEntry}
+   */
   function lazyCompile() {
     ++recompiles;
     this.code = compileBlock(this);
     return this;
   }
 
+  /**
+   * @param {number} pc - address of the block
+   * @returns {CacheEntry}
+   */
   function getCacheEntry(pc) {
     const lutIndex = getCacheIndex(pc);
     let entry = cached.get(lutIndex);

@@ -16,6 +16,16 @@ mdlr('enge:psx:stall', ({ include }) => {
   // ran in the last frame, and stallCapture() records the next frames and
   // prints the report whatever the detector thinks (for a hang it misses).
 
+  include('[decl]enge:psx');
+  /** @typedef {{ entry: CacheEntry, count: number }} BlockCount - a block and how often it ran */
+  /**
+   * @typedef {object} Access - the accesses to one address with one size
+   * @property {number} addr - the masked address
+   * @property {number} size - the access size in bits: 8, 16 or 32
+   * @property {number} count - how often it was accessed
+   * @property {Map<number, number>} values - the values seen, with how often each
+   */
+
   const search = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
   const enabled = !!search && search.has('debug-stall');
 
@@ -25,6 +35,11 @@ mdlr('enge:psx:stall', ({ include }) => {
   const CAPTURE_FRAMES = 30;
   const MAX_VALUES = 6;
 
+  /**
+   * @param {number} v - the value
+   * @param {number} [n] - the number of digits
+   * @returns {string}
+   */
   const hex = (v, n = 8) => (v >>> 0).toString(16).padStart(n, '0');
 
   // ---------------------------------------------------------------------------
@@ -32,6 +47,10 @@ mdlr('enge:psx:stall', ({ include }) => {
   // ---------------------------------------------------------------------------
 
   // masked (& 0x01ffffff) address -> CPU address as a game would write it
+  /**
+   * @param {number} addr - a masked address
+   * @returns {number}
+   */
   const cpuAddress = (addr) => {
     addr >>>= 0;
     if (addr < 0x00800000) { return (0x80000000 | addr) >>> 0; }
@@ -40,6 +59,7 @@ mdlr('enge:psx:stall', ({ include }) => {
   };
 
   const DMA_NAMES = ['MDECin', 'MDECout', 'GPU', 'CDROM', 'SPU', 'PIO', 'OTC'];
+  /** @type {Object<number, string>} */
   const IO_NAMES = {
     0x1040: 'JOY_DATA', 0x1044: 'JOY_STAT', 0x1048: 'JOY_MODE', 0x104a: 'JOY_CTRL', 0x104e: 'JOY_BAUD',
     0x1070: 'I_STAT', 0x1074: 'I_MASK',
@@ -52,6 +72,10 @@ mdlr('enge:psx:stall', ({ include }) => {
     0x1db0: 'SPU_CD_VOL_L', 0x1db2: 'SPU_CD_VOL_R',
   };
 
+  /**
+   * @param {number} addr - a masked address
+   * @returns {string} the name of the memory or register there
+   */
   const ioName = (addr) => {
     if (addr < 0x00800000) { return 'RAM'; }
     if (addr >= 0x01800000 && addr < 0x01800400) { return 'scratchpad'; }
@@ -167,19 +191,29 @@ mdlr('enge:psx:stall', ({ include }) => {
   // detection and capture
   // ---------------------------------------------------------------------------
 
+  /** @type {Map<number, BlockCount>} */
   let frameBlocks = new Map();
   let watch = new Set();
   let quietFrames = 0;
   let reported = false;
   let capturing = 0;
+  /** @type {Map<number, BlockCount>} */
   let captureBlocks = new Map();
+  /** @type {Map<number, Access>} */
   let reads = new Map();
+  /** @type {Map<number, Access>} */
   let writes = new Map();
   let original = null;
   let lastReport = '';
   let manual = false;        // the capture was asked for with stallCapture()
   let lastFrameBlocks = 0;   // distinct blocks run in the last frame
 
+  /**
+   * @param {Map<number, Access>} table - reads or writes
+   * @param {number} addr - the masked address
+   * @param {number} size - the access size in bits
+   * @param {number} value - the value read or written
+   */
   const note = (table, addr, size, value) => {
     const key = (addr >>> 0) * 4 + (size >> 3); // keeps 8/16/32-bit accesses apart
     let e = table.get(key);
@@ -212,6 +246,10 @@ mdlr('enge:psx:stall', ({ include }) => {
     capturing = 0;
   };
 
+  /**
+   * @param {CacheEntry} entry - the block
+   * @returns {[number, number][]} the block's addresses and instruction words
+   */
   const blockWords = (entry) => {
     const pc = entry.pc >>> 0;
     const words = [];
@@ -227,6 +265,10 @@ mdlr('enge:psx:stall', ({ include }) => {
     return words;
   };
 
+  /**
+   * @param {Access} e - the accesses
+   * @returns {string}
+   */
   const formatValues = (e) => [...e.values.entries()]
     .sort((a, b) => b[1] - a[1])
     .map(([v, n]) => `0x${hex(v, e.size >> 2)}${e.values.size > 1 ? ` x${n}` : ''}`)
@@ -234,7 +276,15 @@ mdlr('enge:psx:stall', ({ include }) => {
 
   // every hardware register access (a rare one can matter most), then the
   // busiest RAM addresses
+  /**
+   * @param {number} count - how often over the capture
+   * @returns {string}
+   */
   const perFrame = count => (count / CAPTURE_FRAMES).toFixed(count < 10 * CAPTURE_FRAMES ? 2 : 0);
+  /**
+   * @param {number} addr - a masked address
+   * @returns {boolean}
+   */
   const isIo = addr => addr >= 0x01801000 && addr < 0x01803000;
   const formatAccesses = (title, table) => {
     const all = [...table.values()].sort((a, b) => b.count - a.count);
@@ -279,11 +329,42 @@ mdlr('enge:psx:stall', ({ include }) => {
     return lines.join('\n');
   };
 
+  // the capture is over: its report, in the console and in window.stallReport
+  const finishCapture = () => {
+    stopCapture();
+    lastReport = buildReport();
+    console.warn(lastReport);
+    console.warn('[STALL] the report is also in window.stallReport; in DevTools: copy(stallReport)');
+    if (typeof window !== 'undefined') { window.stallReport = lastReport; }
+    reported = true;
+    manual = false;
+  };
+
+  // the blocks of this frame join those watched while the loop stays the same; a loop
+  // that changed starts the watch again
+  const followLoop = () => {
+    let fresh = 0;
+    for (const pc of frameBlocks.keys()) { if (!watch.has(pc)) { ++fresh; } }
+    if (frameBlocks.size === 0) {
+      return; // nothing ran this frame, keep the current state
+    }
+    if (watch.size + fresh <= MAX_BLOCKS) {
+      for (const pc of frameBlocks.keys()) { watch.add(pc); }
+      quietFrames = fresh ? 0 : quietFrames + 1;
+      if (fresh) { reported = false; } // the loop changed: a later stall gets its own report
+      return;
+    }
+    watch = frameBlocks.size <= MAX_BLOCKS ? new Set(frameBlocks.keys()) : new Set();
+    quietFrames = 0;
+    reported = false;
+  };
+
   const stall = {
     enabled,
     disasm,
 
     // called for every block the main loop runs (only when enabled)
+    /** @param {CacheEntry} entry - the block about to run */
     block: (entry) => {
       const e = frameBlocks.get(entry.pc);
       if (e) { ++e.count; }
@@ -298,35 +379,11 @@ mdlr('enge:psx:stall', ({ include }) => {
     // called once per animation frame (only when enabled)
     endFrame: () => {
       if (capturing) {
-        if (--capturing === 0) {
-          stopCapture();
-          lastReport = buildReport();
-          console.warn(lastReport);
-          console.warn('[STALL] the report is also in window.stallReport; in DevTools: copy(stallReport)');
-          if (typeof window !== 'undefined') { window.stallReport = lastReport; }
-          reported = true;
-          manual = false;
-        }
+        if (--capturing === 0) { finishCapture(); }
         frameBlocks = new Map();
         return;
       }
-
-      let fresh = 0;
-      for (const pc of frameBlocks.keys()) { if (!watch.has(pc)) { ++fresh; } }
-
-      if (frameBlocks.size === 0) {
-        // nothing ran this frame, keep the current state
-      }
-      else if (watch.size + fresh <= MAX_BLOCKS) {
-        for (const pc of frameBlocks.keys()) { watch.add(pc); }
-        quietFrames = fresh ? 0 : quietFrames + 1;
-        if (fresh) { reported = false; } // the loop changed: a later stall gets its own report
-      }
-      else {
-        watch = frameBlocks.size <= MAX_BLOCKS ? new Set(frameBlocks.keys()) : new Set();
-        quietFrames = 0;
-        reported = false;
-      }
+      followLoop();
       lastFrameBlocks = frameBlocks.size;
       frameBlocks = new Map();
 

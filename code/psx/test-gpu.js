@@ -11,20 +11,48 @@ mdlr('enge:psx:test-gpu', () => {
   //   g.rasterFillRect(0, 0, 16, 1, g.RASTER_SENTINEL);
   //   g.rasterReadPixel(0, 0);  // 0xdead
 
+  /**
+   * @typedef {object} GpuTestBus - what the helpers use of a test machine (enge:psx:test-machine)
+   * @property {(addr: number) => number} read32 - a 32 bit bus read, as the CPU makes it
+   * @property {(addr: number, value: number) => void} write32 - a 32 bit bus write, as the CPU makes it
+   * @property {(predicate: () => boolean, cycles?: number, step?: number) => number} idleUntil - runs until predicate() is true: the cycles it took, or -1
+   */
+
   const POLL_CYCLES = 1000000;
 
   const GPU_DATA = 0x1f801810, GPU_STATUS = 0x1f801814;
   const IREG = 0x1f801070, IMASK = 0x1f801074;
   const DPCR = 0x1f8010f0, DICR = 0x1f8010f4;
+  /**
+   * @param {number} ch - DMA channel
+   * @returns {number} address of the channel's register
+   */
   const MADR = ch => 0x1f801080 + 16 * ch, BCR = ch => MADR(ch) + 4, CHCR = ch => MADR(ch) + 8;
 
   const RASTER_DRAW_AREA_X1 = 0, RASTER_DRAW_AREA_Y1 = 0;
   const RASTER_DRAW_AREA_X2 = 1024, RASTER_DRAW_AREA_Y2 = 512;
   const RASTER_SENTINEL = 0xdead;
 
+  /**
+   * @param {number} x - horizontal position or width
+   * @param {number} y - vertical position or height
+   * @returns {number} the GPU's xy word
+   */
   const xy = (x, y) => (((y & 0xffff) << 16) | (x & 0xffff)) >>> 0;
 
+  /**
+   * @param {number} r5 - red, 5 bits
+   * @param {number} g5 - green, 5 bits
+   * @param {number} b5 - blue, 5 bits
+   * @returns {number} the 24 bit colour of a drawing command
+   */
   const rasterCmdColor = (r5, g5, b5) => (((r5 & 0x1f) << 3) | (((g5 & 0x1f) << 3) << 8) | (((b5 & 0x1f) << 3) << 16)) >>> 0;
+  /**
+   * @param {number} r5 - red, 5 bits
+   * @param {number} g5 - green, 5 bits
+   * @param {number} b5 - blue, 5 bits
+   * @returns {number} the 15 bit VRAM pixel
+   */
   const rasterVram555 = (r5, g5, b5) => ((r5 & 0x1f) | ((g5 & 0x1f) << 5) | ((b5 & 0x1f) << 10));
 
   // display mode fields (gpu.h)
@@ -35,6 +63,7 @@ mdlr('enge:psx:test-gpu', () => {
   const VI_OFF = 0, VI_ON = 1;
   const HRE_NORMAL = 0, HRE_368 = 1;
 
+  /** @param {GpuTestBus} m - the test machine the GPU runs on */
   const gpuHelpers = (m) => {
     const r32 = addr => m.read32(addr) >>> 0;
     const w32 = (addr, value) => m.write32(addr, value >> 0);

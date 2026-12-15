@@ -130,6 +130,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
       this.fpsRenderCounter = 0;
       this.ready = this.initialize();
     }
+    /** @returns {Promise<void>} settles once the device and pipelines are made */
     async initialize() {
       if (!navigator.gpu) {
         throw new Error(
@@ -278,62 +279,16 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
       const d = this.device;
       const mode = this.renderMode & 15;
       const data = this.vertexBuffer.view();
-      if (!this.gpuVertices) {
-        this.gpuVertices = d.createBuffer({
-          size: this.vertexBuffer.byteLength * 256,
-          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-        });
-        this.drawGroups = this.pipelines.map((pipeline, index) => {
-          const params = d.createBuffer({
-            size: 16,
-            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-          });
-          d.queue.writeBuffer(
-            params,
-            0,
-            new Float32Array([[0.5, 1, 1, 0.75, 0][index], 0, 0, 0]),
-          );
-          return d.createBindGroup({
-            layout: pipeline.getBindGroupLayout(0),
-            entries: [
-              { binding: 0, resource: this.source.createView() },
-              { binding: 1, resource: { buffer: this.gpuVertices, size:this.vertexBuffer.byteLength } },
-              { binding: 2, resource: { buffer: params } },
-            ],
-          });
-        });
-      }
+      if (!this.gpuVertices) { this.createDrawGroups(); }
       // Give each pending draw a distinct slot until its command list is submitted.
-      if((this.drawSlot||0)>=256){ this.submitDrawing(); }
-      const offset=(this.drawSlot||0)*this.vertexBuffer.byteLength;
-      this.drawSlot=(this.drawSlot||0)+1;
+      if ((this.drawSlot || 0) >= 256) { this.submitDrawing(); }
+      const offset = (this.drawSlot || 0) * this.vertexBuffer.byteLength;
+      this.drawSlot = (this.drawSlot || 0) + 1;
       d.queue.writeBuffer(this.gpuVertices, offset, data);
       const pipeline = this.pipelines[mode],
         group = this.drawGroups[mode];
       const encoder = this.drawingEncoder ||= d.createCommandEncoder();
-      let textured = false;
-      for (let i = 0; i < data.length; i += 6) {
-        if (((data[i] >>> 24) & 7) !== 3) {
-          textured = true;
-          break;
-        }
-      }
-      // Untextured primitives never sample VRAM; snapshot only when it is read.
-      if (textured && this.dirty) {
-        if (this.needsTextureSync(data)) {
-          if (this.drawingPass) {
-            this.drawingPass.end();
-            this.drawingPass = null;
-          }
-          const [x, y, r, b] = this.dirty;
-          encoder.copyTextureToTexture(
-            { texture: this.target, origin: [x * quality, y * quality] },
-            { texture: this.source, origin: [x * quality, y * quality] },
-            [(r - x) * quality, (b - y) * quality],
-          );
-          this.dirty = null;
-        }
-      }
+      this.syncTexture(encoder, data);
       const pass = this.drawingPass ||= encoder.beginRenderPass({
         colorAttachments: [
           { view: this.target.createView(), loadOp: "load", storeOp: "store" },
@@ -360,6 +315,64 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
         );
         pass.draw(this.vertexBuffer.getNumberOfVertices());
       }
+      this.markDirty(data, l, t, r, b);
+      this.vertexBuffer.reset();
+    }
+
+    // the buffer of the vertices on the GPU, and a bind group per pipeline that reads it
+    createDrawGroups() {
+      const d = this.device;
+      this.gpuVertices = d.createBuffer({
+        size: this.vertexBuffer.byteLength * 256,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+      this.drawGroups = this.pipelines.map((pipeline, index) => {
+        const params = d.createBuffer({
+          size: 16,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
+        d.queue.writeBuffer(
+          params,
+          0,
+          new Float32Array([[0.5, 1, 1, 0.75, 0][index], 0, 0, 0]),
+        );
+        return d.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: this.source.createView() },
+            { binding: 1, resource: { buffer: this.gpuVertices, size: this.vertexBuffer.byteLength } },
+            { binding: 2, resource: { buffer: params } },
+          ],
+        });
+      });
+    }
+
+    // Untextured primitives never sample VRAM; snapshot only when it is read.
+    syncTexture(encoder, data) {
+      if (!this.dirty) { return; }
+      let textured = false;
+      for (let i = 0; i < data.length; i += 6) {
+        if (((data[i] >>> 24) & 7) !== 3) {
+          textured = true;
+          break;
+        }
+      }
+      if (!textured || !this.needsTextureSync(data)) { return; }
+      if (this.drawingPass) {
+        this.drawingPass.end();
+        this.drawingPass = null;
+      }
+      const [x, y, r, b] = this.dirty;
+      encoder.copyTextureToTexture(
+        { texture: this.target, origin: [x * quality, y * quality] },
+        { texture: this.source, origin: [x * quality, y * quality] },
+        [(r - x) * quality, (b - y) * quality],
+      );
+      this.dirty = null;
+    }
+
+    // what the draw covers, inside the area drawn in, joins the part of VRAM that is dirty
+    markDirty(data, l, t, r, b) {
       let minX = r,
         minY = b,
         maxX = l,
@@ -388,7 +401,6 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
             ]
           : [minX, minY, maxX, maxY];
       }
-      this.vertexBuffer.reset();
     }
     submitDrawing(){
       if (this.drawingPass) {
@@ -1020,7 +1032,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
   }
   window.nextPrimitive = () => {};
   window.renderer = new WebGPURenderer(document.getElementById("display"));
-  return { ready: window.renderer.ready };
+  return { ready: /** @type {Promise<void>} */ (window.renderer.ready) };
 });
 mdlr("enge:psx:webgpu", ({ include }) => {
   Object.assign(window, include("enge:utils"));
