@@ -20,12 +20,36 @@ mdlr('enge:server:files', ({ include }) => {
 
   const NO_STORE = { 'cache-control': 'no-store, max-age=0' };
 
+  include('[decl]enge:server');
+
+  /**
+   * A byte range of a file, both ends included; or why the Range header is not one.
+   * @typedef {{ start: number, end: number } | { error: string }} ByteRange
+   */
+
+  /**
+   * @param {string} file - A file name or path
+   * @returns {string} Its content type, from its extension
+   */
   const contentType = (file) => CONTENT_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
 
+  /**
+   * @param {number} statusCode - The HTTP status to answer with
+   * @param {string} message - What went wrong
+   * @returns {Error & { statusCode: number }}
+   */
   const httpError = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 
+  /** @param {Stream} stream */
   const isOpen = (stream) => !stream.destroyed && !stream.closed;
 
+  /**
+   * @param {Stream} stream - Where to answer
+   * @param {number} status - The HTTP status
+   * @param {string} type - The content type
+   * @param {Buffer} data - The body
+   * @param {Headers} [headers] - Extra response headers
+   */
   const send = (stream, status, type, data, headers = {}) => {
     if (!isOpen(stream)) {
       return;
@@ -38,10 +62,21 @@ mdlr('enge:server:files', ({ include }) => {
     stream.end(data);
   };
 
+  /**
+   * @param {Stream} stream - Where to answer
+   * @param {number} status - The HTTP status
+   * @param {string} text - The body
+   * @param {Headers} [headers] - Extra response headers
+   */
   const sendText = (stream, status, text, headers) =>
     send(stream, status, 'text/plain; charset=utf-8', Buffer.from(text), headers);
 
-  // Null when the path leaves the folder.
+  /**
+   * Null when the path leaves the folder.
+   * @param {string} root - The folder
+   * @param {string} requestPath - The path of the request, in the folder
+   * @returns {string|null} The file's path
+   */
   const safeJoin = (root, requestPath) => {
     if (requestPath.includes('\0')) {
       return null;
@@ -51,6 +86,11 @@ mdlr('enge:server:files', ({ include }) => {
     return candidate === rootPath || candidate.startsWith(`${rootPath}${path.sep}`) ? candidate : null;
   };
 
+  /**
+   * @param {string|undefined} header - The request's Range header
+   * @param {number} size - The file's size in bytes
+   * @returns {ByteRange|null} Null when there is no Range header
+   */
   const rangeFor = (header, size) => {
     if (!header) {
       return null;
@@ -74,7 +114,13 @@ mdlr('enge:server:files', ({ include }) => {
     return { start, end: Math.min(end, size - 1) };
   };
 
-  // Answers false when there is no such file, so the caller can try another folder.
+  /**
+   * Answers false when there is no such file, so the caller can try another folder.
+   * @param {Stream} stream - Where to answer
+   * @param {Headers} headers - The request's
+   * @param {string} file - The file's path
+   * @returns {Promise<boolean>} Whether it answered
+   */
   const serveFile = async (stream, headers, file) => {
     let stats;
     try {

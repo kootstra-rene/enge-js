@@ -1,5 +1,7 @@
 mdlr('enge:psx:gte', ({ include }) => {
 
+  /** @typedef {number | number[]} UnitValue - an output unit's value: a register, or [SX, SY, fraction] of an SXY */
+
   let lm;
   let sf;
   let isf;
@@ -77,6 +79,11 @@ mdlr('enge:psx:gte', ({ include }) => {
   const P44 = 17592186044416.0;  // 2^44
 
   // check and wrap a MACn (n = 1..3) intermediate to 44 bits
+  /**
+   * @param {number} n - MAC number, 1..3
+   * @param {number} value - the intermediate sum
+   * @returns {number}
+   */
   const chk = (n, value) => {
     if (value >= P43) { regs[0x3f] |= flag[31 - n]; }
     else if (value < -P43) { regs[0x3f] |= flag[28 - n]; }
@@ -86,8 +93,17 @@ mdlr('enge:psx:gte', ({ include }) => {
 
   // SAR (sf*12), result truncated to the 32 bit MAC register
   // (multiplying by a power-of-two reciprocal is exact and faster than dividing)
+  /** @param {number} value - an unshifted sum */
   const shift = (value) => Math.floor(value * rsf) | 0;
 
+  /**
+   * @param {number} value - the value to saturate
+   * @param {number} lowerBound - lowest value kept
+   * @param {number} lowerBit - flag bit set when below it
+   * @param {number} upperBound - highest value kept
+   * @param {number} upperBit - flag bit set when above it
+   * @returns {number}
+   */
   const lim = (value, lowerBound, lowerBit, upperBound, upperBit) => {
     if (value < lowerBound) { regs[0x3f] |= flag[lowerBit]; return lowerBound; }
     if (value > upperBound) { regs[0x3f] |= flag[upperBit]; return upperBound; }
@@ -95,11 +111,20 @@ mdlr('enge:psx:gte', ({ include }) => {
   };
 
   // IRn = saturate(value), flag bits 24..22
+  /**
+   * @param {number} n - IR number, 1..3
+   * @param {number} value - the value for IRn
+   * @param {number} lm - 1 to saturate to 0 instead of -8000h
+   */
   const setIr = (n, value, lm) => {
     ir[n] = lim(value, lm ? 0 : -0x8000, 25 - n, 0x7fff, 25 - n);
   };
 
   // MAC0 is 32 bit: flag 16 (positive) / 15 (negative) overflow
+  /**
+   * @param {number} value - the full MAC0 sum
+   * @returns {number}
+   */
   const setMac0 = (value) => {
     if (value > 2147483647.0) { regs[0x3f] |= flag[16]; }
     else if (value < -2147483648.0) { regs[0x3f] |= flag[15]; }
@@ -107,6 +132,7 @@ mdlr('enge:psx:gte', ({ include }) => {
     return value;
   };
 
+  /** @param {number} value - the LZCS word */
   const countLeadingZeros = (value) => {
     if (value & 0x80000000) {
       value ^= 0xFFFFFFFF;
@@ -127,6 +153,11 @@ mdlr('enge:psx:gte', ({ include }) => {
   }
 
   // (H * 20000h / SZ3 + 1) / 2 as computed by the hardware, flag 17 on overflow
+  /**
+   * @param {number} h - projection plane distance
+   * @param {number} sz3 - screen Z
+   * @returns {number}
+   */
   const divide = (h, sz3) => {
     if (h >= sz3 * 2) {
       regs[0x3f] |= flag[17];
@@ -142,6 +173,17 @@ mdlr('enge:psx:gte', ({ include }) => {
   };
 
   // MACn = (add*1000h + row . vec), 44 bit checked, unshifted
+  /**
+   * @param {number} n - MAC number, 1..3
+   * @param {number} add - translation
+   * @param {number} m0 - matrix row, first column
+   * @param {number} m1 - matrix row, second column
+   * @param {number} m2 - matrix row, third column
+   * @param {number} x - vector x
+   * @param {number} y - vector y
+   * @param {number} z - vector z
+   * @returns {number}
+   */
   const row = (n, add, m0, m1, m2, x, y, z) => {
     let sum = chk(n, add * 4096.0);
     sum = chk(n, sum + m0 * x);
@@ -217,6 +259,7 @@ mdlr('enge:psx:gte', ({ include }) => {
     regs[0x07] = lim(Math.floor(v / 4096.0), 0, 18, 0xffff, 18);
   };
 
+  /** @param {Int32Array} vec - V0, V1 or V2 */
   const ncs = (vec) => {
     // [IR1,IR2,IR3] = [MAC1,MAC2,MAC3] = (LLM*V) SAR (sf*12)
     transform(zr, ll, vec);
@@ -225,6 +268,7 @@ mdlr('enge:psx:gte', ({ include }) => {
     updateColorFifo();
   };
 
+  /** @param {Int32Array} vec - V0, V1 or V2 */
   const nccs = (vec) => {
     transform(zr, ll, vec);
     cc();
@@ -238,6 +282,7 @@ mdlr('enge:psx:gte', ({ include }) => {
     updateColorFifo();
   };
 
+  /** @param {Int32Array} vec - V0, V1 or V2 */
   const ncds = (vec) => {
     transform(zr, ll, vec);
     cdp();
@@ -256,6 +301,7 @@ mdlr('enge:psx:gte', ({ include }) => {
     updateColorFifo();
   };
 
+  /** @param {number} color - RGBC word */
   const dpcs = (color) => {
     // [MAC1,MAC2,MAC3] = [R,G,B] SHL 16
     products[1] = (color & 0xff) * 65536.0;
@@ -294,6 +340,7 @@ mdlr('enge:psx:gte', ({ include }) => {
 
   const garbage = new Int32Array(9);
 
+  /** @param {number} commandId - the COP2 command word */
   const mvmva = (commandId) => {
     const mx = (commandId >> 17) & 3;
     const vx = (commandId >> 15) & 3;
@@ -401,9 +448,13 @@ mdlr('enge:psx:gte', ({ include }) => {
     setIr(1, mac[1], lm); setIr(2, mac[2], lm); setIr(3, mac[3], lm);
   };
 
+  /** @param {number} data - a register word */
   const s16lo = data => (data << 16) >> 16;
+  /** @param {number} data - a register word */
   const s16hi = data => (data << 0) >> 16;
+  /** @param {number} data - a register word */
   const s32 = data => (data << 0) >> 0;
+  /** @param {number} data - a register word */
   const u16lo = data => (data << 16) >>> 16;
   const sat5 = data => data < 0 ? 0 : data > 0x1f ? 0x1f : data;
 
@@ -416,8 +467,13 @@ mdlr('enge:psx:gte', ({ include }) => {
   const { writeToUse } = include('enge:psx:gte-latency-data');
   const lateRegs = new Set(Object.keys(writeToUse).map(k => +k.split(':')[1]));
   const lateWrites = new Map(); // register -> { at, old }
+  /** @param {number} id - the COP2 command word */
   const commandKey = id => ((id & 0x3f) === 0x12 ? id & 0x7e03f : id & 0x3f).toString(16);
 
+  /**
+   * @param {number} regId - register, 0..63 (32..63 are the control registers)
+   * @param {number} data - the word written
+   */
   const setQuiet = (regId, data) => {
     regs[regId] = data;
 
@@ -518,6 +574,10 @@ mdlr('enge:psx:gte', ({ include }) => {
     ...[0, 1, 2, 3].map(i => [24 + i, () => mac[i], v => { mac[i] = v; }]),
     [63, () => regs[63], v => { regs[63] = v; }],
   ];
+  /**
+   * @param {UnitValue} a - a unit's value
+   * @param {UnitValue} b - the same unit's other value
+   */
   const sameUnit = (a, b) => Array.isArray(a) ? a.every((v, i) => v === b[i]) : a === b;
 
   // O: the command runs with the old value. X: hardware reads the register
@@ -526,6 +586,11 @@ mdlr('enge:psx:gte', ({ include }) => {
   // first output that differs (other than a written register) is taken from
   // the run on the old value. When only one output differs, the register is
   // taken as its new high half with its old low half (low byte for 16 bits).
+  /**
+   * @param {number} commandId - the COP2 command word
+   * @param {number | undefined} at - when the command runs, in instructions
+   * @param {() => void} run - runs the command
+   */
   const withLateWrites = (commandId, at, run) => {
     if (at === undefined || !lateWrites.size) { return run(); }
     const key = commandKey(commandId);

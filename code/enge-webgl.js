@@ -15,7 +15,9 @@ mdlr('enge:webgl', ({ include }) => {
   //      filter primitives wider than 1024 or heigher than 512
   //      load image at higher resolutions
 
+  /** @type {number} horizontal VRAM render scale */
   var qwf = settings.quality || 1;
+  /** @type {number} vertical VRAM render scale */
   var qhf = settings.quality || 1;
   var qwidth = 1024 * qwf;
   var qheight = 512 * qhf;
@@ -1332,6 +1334,10 @@ mdlr('enge:webgl', ({ include }) => {
 
 
 
+  /**
+   * @param {WebGLRenderer} self - the renderer
+   * @param {Uint32Array} drawBuffer - the display quad's vertices
+   */
   function display8bit(self, drawBuffer) {
     var gl = self.gl;
 
@@ -1345,6 +1351,12 @@ mdlr('enge:webgl', ({ include }) => {
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
+  /**
+   * @param {WebGLRenderer} self - the renderer
+   * @param {Uint32Array} drawBuffer - the display quad's vertices
+   * @param {number} [al] - left of the display area in VRAM
+   * @param {number} [at] - top of the display area in VRAM
+   */
   function display16bit(self, drawBuffer, al, at) {
     var gl = self.gl;
     var lace = ((gpu.status >> 22) & 1) ? 2.0 : 1.0;
@@ -1362,6 +1374,12 @@ mdlr('enge:webgl', ({ include }) => {
   }
 
   // todo: display from draw area. more complex but handles blackbars correct.
+  /**
+   * @param {WebGLRenderer} self - the renderer
+   * @param {Uint32Array} drawBuffer - the display quad's vertices
+   * @param {number} al - left of the display area in VRAM
+   * @param {number} at - top of the display area in VRAM
+   */
   function display24bit(self, drawBuffer, al, at) {
     var gl = self.gl;
     var lace = ((gpu.status >> 22) & 1) ? 2.0 : 1.0;

@@ -4,11 +4,23 @@ mdlr('[web]enge:log-terminal', ({ html, css, style }) => {
 
   const LINE_LIMIT = 2000;
   const LINE_LENGTH_LIMIT = 4000;
+  /**
+   * @typedef {object} LogLine - one line of the terminal
+   * @property {string} kind - its class: log-<level>
+   * @property {string} text - time, level and what was written
+   */
+
+  /** @type {LogLine[]} */
   const NO_LINES = [];
 
+  /** @type {LogLine[]} */
   const lines = [];
   let version = 0;
 
+  /**
+   * @param {unknown} value - one argument given to the console
+   * @returns {string}
+   */
   const toText = (value) => {
     if (typeof value === 'string') {
       return value;
@@ -23,6 +35,10 @@ mdlr('[web]enge:log-terminal', ({ html, css, style }) => {
     }
   };
 
+  /**
+   * @param {string} level - console method name: log, info, warn, error or debug
+   * @param {unknown[]} args - what was given to the console
+   */
   const addLine = (level, args) => {
     const time = (performance.now() / 1000).toFixed(3).padStart(9);
     const text = args.map(toText).join(' ').slice(0, LINE_LENGTH_LIMIT);
@@ -108,6 +124,7 @@ mdlr('[web]enge:log-terminal', ({ html, css, style }) => {
   `;
 
   style`
+    all: unset;
     display: contents;
   `;
 
@@ -136,6 +153,7 @@ mdlr('[web]enge:log-terminal', ({ html, css, style }) => {
       return version;
     }
 
+    /** @returns {LogLine[]} */
     get shown() {
       return this.open ? lines : NO_LINES;
     }

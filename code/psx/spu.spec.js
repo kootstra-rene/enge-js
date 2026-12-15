@@ -56,9 +56,19 @@ mdlr('[test]enge:psx:spu', ({ include, test }) => {
 
   let spu, dma;
 
+  /** @param {number} addr - An SPU register's address */
   const read16 = addr => spu.getInt16(addr) & 0xffff;
+  /**
+   * @param {number} addr - An SPU register's address
+   * @param {number} data - The 16 bits to write
+   * @returns {void}
+   */
   const write16 = (addr, data) => spu.setInt16(addr, data);
 
+  /**
+   * @param {number} mode - One of TransferMode
+   * @returns {void}
+   */
   const setTransferMode = mode => write16(SPUCNT, (read16(SPUCNT) & ~0x30) | (mode << 4));
 
   // main RAM is map16 (16 bit words); put buffers at fixed addresses
@@ -74,6 +84,15 @@ mdlr('[test]enge:psx:spu', ({ include, test }) => {
   const bytesOf = text => [...text].map(c => c.charCodeAt(0));
 
   // SPU::setupDMA* with BS = 1 word (sync mode 1), then start
+  /**
+   * @param {number} mode - One of TransferMode
+   * @param {number} spuAddress - Where in SPU RAM
+   * @param {number} ramAddress - Where in main RAM
+   * @param {number} size - In bytes
+   * @param {number} chcr - The DMA channel's control word
+   * @param {number} [blockSize] - In words
+   * @returns {number} The cycles the transfer took
+   */
   const spuDma = (mode, spuAddress, ramAddress, size, chcr, blockSize = 1) => {
     setTransferMode(mode);
     write16(SPUDTC, 2 << 1);
@@ -84,7 +103,21 @@ mdlr('[test]enge:psx:spu', ({ include, test }) => {
     dma.wr32(DMA4_CHCR, chcr);
     return psx.settle();
   };
+  /**
+   * @param {number} spuAddress - Where in SPU RAM
+   * @param {number} ramAddress - Where in main RAM
+   * @param {number} size - In bytes
+   * @param {number} [blockSize] - In words
+   * @returns {number} The cycles the transfer took
+   */
   const dmaRead = (spuAddress, ramAddress, size, blockSize) => spuDma(TransferMode.DMARead, spuAddress, ramAddress, size, 0x01000200, blockSize);
+  /**
+   * @param {number} spuAddress - Where in SPU RAM
+   * @param {number} ramAddress - Where in main RAM
+   * @param {number} size - In bytes
+   * @param {number} [blockSize] - In words
+   * @returns {number} The cycles the transfer took
+   */
   const dmaWrite = (spuAddress, ramAddress, size, blockSize) => spuDma(TransferMode.DMAWrite, spuAddress, ramAddress, size, 0x01000201, blockSize);
 
   before(async () => {

@@ -1,16 +1,27 @@
 mdlr('enge:psx:serial', ({ include }) => {
 
+  include('[decl]enge:psx');
+
   const devices = [
     include('enge:psx:serial-device').setId(0),
     include('enge:psx:serial-device').setId(1),
   ];
 
+  /**
+   * @param {SerialDevice} device - the selected one
+   * @param {number} data - the byte the console sends
+   */
   const syncWithDevice = (device, data) => {
     let byte = device.sendReceiveByte(data & 0xff);
     let more = device.hasMore();
     setResult(byte, !more, device);
   }
 
+  /**
+   * @param {number} byte - the byte received
+   * @param {boolean} last - whether the transfer ends with it
+   * @param {SerialDevice|null} [device] - the one that sent it
+   */
   const setResult = (byte, last, device = null) => {
     r1044 |= 0x0002; // JOY_STAT.RX = 1
     data = byte & 0xff;
@@ -23,6 +34,7 @@ mdlr('enge:psx:serial', ({ include }) => {
     }
   }
 
+  /** @type {PsxEvent} */
   const eventIRQ = psx.addEvent(0, (self, clock) => {
     r1044 |= 0x0200; // JOY_STAT.IRQ = 1;
     cpu.setIrqLine(0x0080, true);

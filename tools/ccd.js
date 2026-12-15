@@ -6,7 +6,13 @@ mdlr('enge:tools:ccd', ({ include }) => {
 
   const SECTOR_SIZE = 2352;
 
-  // Parses the INI style .ccd text into { 'section name': { key: value } } (keys lowercased)
+  /** @typedef {Object<string, Object<string, string>>} IniSections - an INI text's keys and values, by section (names lowercased) */
+
+  /**
+   * Parses the INI style .ccd text into { 'section name': { key: value } } (keys lowercased)
+   * @param {string} text
+   * @returns {IniSections}
+   */
   function parseIni(text) {
     const sections = {};
     let current = null;
@@ -24,6 +30,7 @@ mdlr('enge:tools:ccd', ({ include }) => {
     return sections;
   }
 
+  /** @param {string|undefined} value - a decimal or 0x hex number */
   function int(value) {
     if (value === undefined) { return undefined; }
     const number = /^-?0x/i.test(value) ? parseInt(value, 16) : parseInt(value, 10);
@@ -31,7 +38,10 @@ mdlr('enge:tools:ccd', ({ include }) => {
     return number;
   }
 
-  // Parses a .ccd descriptor and returns its tracks
+  /**
+   * Parses a .ccd descriptor and returns its tracks
+   * @param {string|Uint8Array|ArrayBuffer} text - the .ccd file
+   */
   function parse(text) {
     const ini = parseIni(typeof text === 'string' ? text : new TextDecoder().decode(text));
     if (!ini.clonecd || !ini.disc) { throw new Error('not a CloneCD descriptor ([CloneCD] / [Disc] missing)'); }
@@ -41,7 +51,18 @@ mdlr('enge:tools:ccd', ({ include }) => {
     const entryCount = int(disc.tocentries) || 0;
     const scrambled = int(disc.datatracksscrambled) === 1;
 
-    // TOC entries: points 1..99 are tracks, point 0xA2 is the lead-out
+    const { tracks, leadout } = tocTracks(ini, entryCount);
+    for (const track of tracks) { addTrackSection(track, ini[`track ${track.number}`] || {}); }
+
+    return { version: int(ini.clonecd.version), sessionCount, scrambled, tracks, leadout };
+  }
+
+  /**
+   * The tracks of the TOC entries, by number: points 1..99 are tracks, point 0xA2 is the lead-out
+   * @param {IniSections} ini - the descriptor's sections
+   * @param {number} entryCount - how many [Entry n] sections there are
+   */
+  function tocTracks(ini, entryCount) {
     const tracks = [];
     let leadout;
     for (let i = 0; i < entryCount; i++) {
@@ -54,16 +75,18 @@ mdlr('enge:tools:ccd', ({ include }) => {
       tracks.push({ number: point, session: int(entry.session), control: int(entry.control), index1: plba });
     }
     tracks.sort((a, b) => a.number - b.number);
+    return { tracks, leadout };
+  }
 
-    // optional [TRACK n] sections (CloneCD v3) carry the mode and index 0 (pregap) positions
-    for (const track of tracks) {
-      const section = ini[`track ${track.number}`] || {};
-      track.mode = section.mode !== undefined ? int(section.mode) : (track.control & 0x04 ? 2 : 0);
-      if (section['index 1'] !== undefined) { track.index1 = int(section['index 1']); }
-      if (section['index 0'] !== undefined) { track.index0 = int(section['index 0']); }
-    }
-
-    return { version: int(ini.clonecd.version), sessionCount, scrambled, tracks, leadout };
+  /**
+   * An optional [TRACK n] section (CloneCD v3) carries the track's mode and index 0 (pregap) position
+   * @param {{ control: number, index1: number, mode?: number, index0?: number }} track - a track of the TOC
+   * @param {Object<string, string>} section - its [TRACK n] section, empty when there is none
+   */
+  function addTrackSection(track, section) {
+    track.mode = section.mode !== undefined ? int(section.mode) : (track.control & 0x04 ? 2 : 0);
+    if (section['index 1'] !== undefined) { track.index1 = int(section['index 1']); }
+    if (section['index 0'] !== undefined) { track.index0 = int(section['index 0']); }
   }
 
   function cueType(track) {
@@ -71,12 +94,17 @@ mdlr('enge:tools:ccd', ({ include }) => {
     return track.mode === 1 ? `MODE1/${SECTOR_SIZE}` : `MODE2/${SECTOR_SIZE}`;
   }
 
+  /** @param {number} sectors */
   function msf(sectors) {
     const pad = value => String(value).padStart(2, '0');
     return `${pad(Math.floor(sectors / 4500))}:${pad(Math.floor(sectors / 75) % 60)}:${pad(sectors % 75)}`;
   }
 
-  // Builds a CUE sheet for a .ccd descriptor; imgName is the image file referenced by the CUE
+  /**
+   * Builds a CUE sheet for a .ccd descriptor; imgName is the image file referenced by the CUE
+   * @param {string|Uint8Array|ArrayBuffer} text - the .ccd file
+   * @param {string} imgName
+   */
   function toCue(text, imgName) {
     const descriptor = parse(text);
     if (!descriptor.tracks.length) { throw new Error('no tracks found in CCD'); }

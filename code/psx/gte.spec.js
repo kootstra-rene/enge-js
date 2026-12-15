@@ -12,6 +12,7 @@ mdlr('[test]enge:psx:gte', ({ include, test }) => {
     return new Uint32Array(bytes.buffer);
   };
 
+  /** @param {number} v - a word */
   const hex = (v) => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 
   const run = (words, index) => {

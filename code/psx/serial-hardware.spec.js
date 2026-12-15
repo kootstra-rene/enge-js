@@ -13,6 +13,10 @@ mdlr('[test]enge:psx:serial-hardware', ({ include, test }) => {
   const SIO_CTRL_TXEN = 1 << 0, SIO_CTRL_DTR = 1 << 1, SIO_CTRL_ERRRES = 1 << 4;
   const SIO_STAT_RXRDY = 1 << 1;
 
+  /**
+   * @param {number} v
+   * @param {number} [n] - The digits
+   */
   const hex = (v, n = 4) => '0x' + (v >>> 0).toString(16).padStart(n, '0');
 
   let m;

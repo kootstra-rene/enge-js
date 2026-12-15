@@ -41,6 +41,10 @@ mdlr('enge:server:catalog', ({ include }) => {
       .map(([, name]) => path.join(path.dirname(cue), name.replaceAll('\\', '/')).toLowerCase());
   };
 
+  /**
+   * @param {string} gamesRoot - The folder the games are in
+   * @returns {Promise<string>} The games, as CSV
+   */
   const buildGamesCatalog = async (gamesRoot) => {
     const files = await walkFiles(gamesRoot);
     const cues = files.filter(file => hasExtension(file, '.cue'));
@@ -67,6 +71,10 @@ mdlr('enge:server:catalog', ({ include }) => {
     return csvText(entries.sort(byName));
   };
 
+  /**
+   * @param {string} gamesRoot - The folder the BIOS images are in
+   * @returns {Promise<string>} The BIOS images, as CSV
+   */
   const buildBiosCatalog = async (gamesRoot) => {
     const entries = [];
     const seen = new Set();
@@ -96,6 +104,10 @@ mdlr('enge:server:catalog', ({ include }) => {
     }
   };
 
+  /**
+   * Writes games.csv and bios.csv in the folder, unless they are there.
+   * @param {string} gamesRoot - The folder the games are in
+   */
   const ensureCatalogs = async (gamesRoot) => {
     await ensureCatalog(path.join(gamesRoot, 'games.csv'), () => buildGamesCatalog(gamesRoot));
     await ensureCatalog(path.join(gamesRoot, 'bios.csv'), () => buildBiosCatalog(gamesRoot));

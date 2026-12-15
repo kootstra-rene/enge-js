@@ -1,5 +1,17 @@
 mdlr('enge:psx:index', ({ include }) => {
 
+  include('[decl]enge:psx');
+
+  /**
+   * @typedef {object} TypedSnapshot - a typed array in a save state
+   * @property {string} type - its constructor name
+   * @property {string} data - its bytes in base64
+   */
+
+  /** @typedef {null | undefined | number | string | boolean | Function | ArrayBufferView | StateValue[] | {[key: string]: StateValue}} StateValue - a part of the emulator's state (cpu, gpu, psx, ...) */
+
+  /** @typedef {null | number | string | boolean | TypedSnapshot | Snapshot[] | {[key: string]: Snapshot}} Snapshot - a value in a save state, as JSON */
+
   let running = false;
   let canvas = undefined;
   const cpuDebug = new URLSearchParams(window.location.search).has('debug-cd') ||
@@ -8,6 +20,7 @@ mdlr('enge:psx:index', ({ include }) => {
 
   const PSX_SPEED = 44100 * 768; // 33868800 cyles
 
+  /** @param {...string} args - parts of the message */
   const abort = (...args) => {
     const message = [...args].join(' ');
     canvas.style.borderColor = 'red';
@@ -43,6 +56,7 @@ mdlr('enge:psx:index', ({ include }) => {
   //     (navigator.msMaxTouchPoints > 0);
   // }
 
+  /** @type {PsxEvent} */
   const frameEvent = psx.addEvent(0, (self) => {
     endAnimationFrame = true;
     psx.unsetEvent(self);
@@ -132,6 +146,7 @@ mdlr('enge:psx:index', ({ include }) => {
     cpu.pc = entry.pc;
   }
 
+  /** @param {File} file - a file the user chose */
   const openFile = (file) => {
     var reader = new FileReader();
 
@@ -142,6 +157,10 @@ mdlr('enge:psx:index', ({ include }) => {
     reader.readAsArrayBuffer(file);
   }
 
+  /**
+   * @param {string} value - mm:ss:ff
+   * @returns {number}
+   */
   const cueTimeToSector = value => {
     const parts = value.split(':').map(Number);
     if (parts.length !== 3 || parts.some(Number.isNaN)) {
@@ -150,6 +169,10 @@ mdlr('enge:psx:index', ({ include }) => {
     return parts[0] * 60 * 75 + parts[1] * 75 + parts[2];
   };
 
+  /**
+   * @param {string} text - the CUE sheet
+   * @param {string} cueURL - the URL its file names are relative to
+   */
   const parseCue = (text, cueURL) => {
     const files = [];
     let currentFile;
@@ -191,6 +214,7 @@ mdlr('enge:psx:index', ({ include }) => {
     return { files, tracks: parsedTracks };
   };
 
+  /** @param {string} cueURL - URL of the CUE sheet */
   const loadCueFromURL = async cueURL => {
     const response = await fetch(cueURL);
     if (!response.ok) { throw new Error(`CUE request returned HTTP ${response.status}`); }
@@ -224,6 +248,10 @@ mdlr('enge:psx:index', ({ include }) => {
     ]);
   };
 
+  /**
+   * @param {File} cueFile - the CUE sheet
+   * @param {File[]} selectedFiles - all files the user chose, the BIN files among them
+   */
   const loadCueFromFiles = async (cueFile, selectedFiles) => {
     const cue = parseCue(await cueFile.text(), 'http://local-disc.invalid/');
     const filesByName = new Map(selectedFiles.map(file => [file.name.toLowerCase(), file]));
@@ -267,6 +295,7 @@ mdlr('enge:psx:index', ({ include }) => {
     scheduleStateReady();
   };
 
+  /** @param {string} url - URL of a disc image or CUE sheet */
   const loadFileFromURL = async (url) => {
     running = false;
     try {
@@ -290,6 +319,7 @@ mdlr('enge:psx:index', ({ include }) => {
     }
   }
 
+  /** @param {string} url - URL of the BIOS */
   const loadBiosFromURL = async url => {
     const response = await fetch(url);
     if (!response.ok) { throw new Error(`BIOS request returned HTTP ${response.status}`); }
@@ -299,6 +329,7 @@ mdlr('enge:psx:index', ({ include }) => {
   const stateStorageKey = 'enge-psx-save-state-v1';
   const stateBuild = 'enge-save-state-v3-renderer-v1';
   const stateStartupDelay = 15000;
+  /** @type {string} */
   const emulatorVariant = window.renderer?.variant ?? ([...document.scripts].some(script => script.src.includes('index-webgpu'))
     ? 'webgpu'
     : [...document.scripts].some(script => script.src.includes('index-webgl2')) ? 'webgl2' : 'webgl');
@@ -349,6 +380,7 @@ mdlr('enge:psx:index', ({ include }) => {
     }, stateStartupDelay);
   };
 
+  /** @param {ArrayBuffer} arrayBuffer - a loaded file */
   const bufferIdentity = arrayBuffer => {
     const bytes = new Uint8Array(arrayBuffer);
     let hash = 2166136261;
@@ -366,6 +398,10 @@ mdlr('enge:psx:index', ({ include }) => {
     game: loadedGameId
   });
 
+  /**
+   * @param {Uint8Array} bytes - the bytes
+   * @returns {string}
+   */
   const bytesToBase64 = bytes => {
     let binary = '';
     for (let offset = 0; offset < bytes.length; offset += 0x8000) {
@@ -374,6 +410,7 @@ mdlr('enge:psx:index', ({ include }) => {
     return btoa(binary);
   };
 
+  /** @param {string} value - bytes in base64 */
   const base64ToBytes = value => {
     const binary = atob(value);
     const bytes = new Uint8Array(binary.length);
@@ -381,6 +418,11 @@ mdlr('enge:psx:index', ({ include }) => {
     return bytes;
   };
 
+  /**
+   * @param {StateValue} value - a part of the emulator's state
+   * @param {WeakSet<object>} [seen] - objects already taken
+   * @returns {Snapshot | undefined}
+   */
   const snapshotValue = (value, seen = new WeakSet()) => {
     if (value === null || typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
       return value;
@@ -404,6 +446,10 @@ mdlr('enge:psx:index', ({ include }) => {
     return result;
   };
 
+  /**
+   * @param {StateValue} target - the part of the emulator's state to restore
+   * @param {Snapshot} snapshot - its snapshot
+   */
   const restoreValue = (target, snapshot) => {
     if (!target || !snapshot) { return; }
     if (ArrayBuffer.isView(target) && snapshot.type) {
@@ -429,6 +475,10 @@ mdlr('enge:psx:index', ({ include }) => {
     }
   };
 
+  /**
+   * @param {Snapshot} snapshot - a snapshot
+   * @returns {StateValue}
+   */
   const restoreSnapshot = snapshot => {
     if (snapshot === null || typeof snapshot !== 'object') { return snapshot; }
     if (snapshot.type && snapshot.data) {
@@ -441,6 +491,7 @@ mdlr('enge:psx:index', ({ include }) => {
   };
 
   let stateDatabase;
+  /** @param {string} [encoded] - the state to store; without it, the stored one is read */
   const storedState = async (encoded) => {
     if (!stateDatabase) {
       stateDatabase = new Promise((resolve, reject) => {
@@ -489,6 +540,7 @@ mdlr('enge:psx:index', ({ include }) => {
     }
   };
 
+  /** @param {string | null} [encoded] - the state, as JSON */
   const loadState = (encoded = localStorage.getItem(stateStorageKey)) => {
     if (!stateReady) {
       throw new Error('The game is still booting; wait for the Sony and PlayStation screens to finish before loading a state');
@@ -538,6 +590,11 @@ mdlr('enge:psx:index', ({ include }) => {
     setTimeout(() => { button.textContent = original; }, 1200);
   };
 
+  /**
+   * @param {string | Uint8Array} data - the file's content
+   * @param {string} filename - its name
+   * @param {string} type - its MIME type
+   */
   const downloadFile = (data, filename, type) => {
     const blob = new Blob([data], { type });
     const link = document.createElement('a');
@@ -547,6 +604,10 @@ mdlr('enge:psx:index', ({ include }) => {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
 
+  /**
+   * @param {ArrayBuffer} arrayBuffer - a BIOS, executable or disc image
+   * @param {string} [sourceId] - its file name or URL
+   */
   const loadFileData = (arrayBuffer, sourceId = '') => {
     // Memory cards are imported from the menu, where you choose the card. Anything
     // not recognised below is treated as a disc image, so stop one here. A blank card
@@ -674,6 +735,7 @@ mdlr('enge:psx:index', ({ include }) => {
     }
   }
 
+  /** @param {DragEvent | Event} evt - a drop, or a change of the file input */
   const handleFileSelect = async (evt) => {
     evt.stopPropagation();
     evt.preventDefault();
@@ -717,6 +779,7 @@ mdlr('enge:psx:index', ({ include }) => {
     }
   };
 
+  /** @param {DragEvent} evt - a drag over the page */
   const handleDragOver = (evt) => {
     evt.stopPropagation();
     evt.preventDefault();
@@ -1039,7 +1102,7 @@ mdlr('enge:psx:index', ({ include }) => {
     const downloadStateButton = document.getElementById('download-state');
     downloadStateButton?.addEventListener('click', async () => {
       try {
-        const encoded = saveState(false);
+        const encoded = /** @type {string} */ (saveState(false)); // not persisted: the JSON itself
         if (!encoded) {
           updateStateButton(downloadStateButton, 'Save Failed');
           return;

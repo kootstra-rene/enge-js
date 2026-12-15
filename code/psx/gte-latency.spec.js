@@ -15,7 +15,9 @@ mdlr('[test]enge:psx:gte-latency', ({ include, test }) => {
   let gte;
   const freshGte = () => include('enge:psx:gte'); // a new GTE per describe
 
+  /** @param {number} v - a register value */
   const u32 = v => v >>> 0;
+  /** @param {number} v - a register value */
   const s32 = v => v | 0;
 
   // common/hardware/cop2.h: command encoding

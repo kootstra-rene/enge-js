@@ -164,6 +164,7 @@ mdlr('enge:tools:ecm', ({ include }) => {
   }
 
   // Encodes a raw CD image (ArrayBuffer or Uint8Array) and returns the ECM image as Uint8Array
+  /** @param {ArrayBuffer|Uint8Array} data - a raw CD image */
   function encode(data) {
     const input = data instanceof Uint8Array ? data : new Uint8Array(data);
     const out = createWriter(input.length + 64);

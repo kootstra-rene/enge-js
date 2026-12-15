@@ -15,9 +15,14 @@ mdlr('[test]enge:psx:spu-hardware', ({ include, test }) => {
   const { hardware } = include('enge:psx:test-hw');
   const { spuHelpers } = include('enge:psx:test-spu');
 
+  /** @param {number} v */
   const u32 = v => v >>> 0;
   const s32 = v => v | 0;
   const u8 = v => v & 0xff;
+  /**
+   * @param {number} v
+   * @param {number} [n] - The digits
+   */
   const hex = (v, n = 4) => '0x' + (v >>> 0).toString(16).padStart(n, '0');
 
   let m, hw, s;

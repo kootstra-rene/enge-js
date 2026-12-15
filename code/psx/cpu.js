@@ -1,5 +1,7 @@
 mdlr('enge:psx:cpu', ({ include }) => {
 
+  include('[decl]enge:psx');
+
   const cop = new Int32Array(32);
   const gpr = new Int32Array(32);
 
@@ -234,6 +236,11 @@ mdlr('enge:psx:cpu', ({ include }) => {
     }
   };
 
+  /**
+   * @param {number} id - the exception code, already shifted into place in cause (excode << 2)
+   * @param {number} pc - the address to return to, for epc
+   * @returns {CacheEntry} the block of the exception vector
+   */
   const cpuException = (id, pc) => {
     cpu.sr = (cpu.sr & ~0x3F) | ((cpu.sr << 2) & 0x3F);
     cpu.cause = (cpu.cause & ~0x7C) | id;
@@ -254,6 +261,7 @@ mdlr('enge:psx:cpu', ({ include }) => {
   // EPC still points at that command. The BIOS exception handler knows this
   // and skips it on return (EPC += 4), so it has to be executed here or it
   // never runs at all.
+  /** @param {number} pc - address of the interrupted instruction */
   const executeInterruptedGteCommand = (pc) => {
     const opcode = map[pc >>> 2];
     if ((opcode >>> 25) === 0x25) {
@@ -262,6 +270,10 @@ mdlr('enge:psx:cpu', ({ include }) => {
     }
   };
 
+  /**
+   * @param {CacheEntry} entry - the block about to run
+   * @returns {CacheEntry} that block, or the exception vector's when an interrupt is taken
+   */
   const cpuInterrupt = (entry) => {
     if ((cpu.sr & 1) === 0) { return entry; }
 

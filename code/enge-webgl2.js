@@ -4,11 +4,82 @@ mdlr('enge:webgl2', ({ include }) => {
   const { link } = include('core:glsl:program');
   const shaders = include('[glsl]enge:webgl2:shaders');
 
+  /**
+   * @typedef {Int32Array | number[]} PacketWords - the words of a GP0 packet: the GPU's command buffer, or [command, xy, size] of a rectangle
+   */
+
+  /**
+   * @typedef {object} VramRect - a rectangle of VRAM, in native pixels
+   * @property {number} x - left
+   * @property {number} y - top
+   * @property {number} w - width
+   * @property {number} h - height
+   */
+
+  /**
+   * @typedef {object} DrawAreaState - the draw area and drawing offset, in native pixels
+   * @property {number} clipL - left of the draw area that applies to the queued vertices
+   * @property {number} clipT - top of it
+   * @property {number} clipR - right of it, inclusive
+   * @property {number} clipB - bottom of it, inclusive
+   * @property {number} [daX] - drawing offset x
+   * @property {number} [daY] - drawing offset y
+   * @property {number} [daL] - left of the newest draw area
+   * @property {number} [daT] - top of it
+   * @property {number} [daR] - right of it, inclusive
+   * @property {number} [daB] - bottom of it, inclusive
+   * @property {boolean} [daM] - whether the newest draw area still has to take effect
+   */
+
+  /**
+   * @typedef {object} ScaleUniforms - the vertex array and render scale uniforms every program keeps
+   * @property {WebGLVertexArrayObject} vao - its vertex layout
+   * @property {WebGLUniformLocation|null} scale - u_scale, when the program uses it
+   * @property {WebGLUniformLocation|null} scaleShift - u_scaleShift, when the program uses it
+   */
+
+  /** @typedef {WebGLProgram & ScaleUniforms} ScaledProgram - a linked program with its scale uniforms */
+
+  /**
+   * @typedef {object} DisplayUniforms - where the display program's uniforms are
+   * @property {WebGLUniformLocation|null} displayArea - u_disp
+   * @property {WebGLUniformLocation|null} mode - u_mode
+   * @property {WebGLUniformLocation|null} tvEffect - u_tv_effect
+   * @property {WebGLUniformLocation|null} screenHybrid - u_screenHybrid
+   * @property {WebGLUniformLocation|null} drawArea - u_draw
+   */
+
+  /** @typedef {ScaledProgram & DisplayUniforms} DisplayProgram - shows VRAM on the canvas */
+
+  /**
+   * @typedef {object} RendererUniforms - where the primitive program's uniforms are, and what they are set to
+   * @property {WebGLUniformLocation|null} setMask - u_setMask
+   * @property {WebGLUniformLocation|null} fullResTextures - u_fullResTextures
+   * @property {WebGLUniformLocation|null} textureFilter - u_textureFilter
+   * @property {WebGLUniformLocation|null} spriteFilter - u_spriteFilter
+   * @property {number} [uniformState] - the mask and filter bits the uniforms were last set to
+   */
+
+  /** @typedef {ScaledProgram & RendererUniforms} RendererProgram - draws primitives into VRAM */
+
+  /**
+   * @typedef {[string, number, number, boolean, number]} VertexAttribute - name, size, type, normalized and offset of a vertex input
+   */
+
+  /**
+   * @typedef {object} VramTextures - VRAM at one render scale
+   * @property {WebGLTexture} color - VRAM pixels
+   * @property {WebGLTexture} depth - primitive ids and mask marks
+   * @property {WebGLTexture} shadow - the copy of VRAM primitives sample
+   */
+
+
   // VRAM render scale: VRAM is rendered at scale x native resolution
   // (1024 x 512), scale is a power of two
   let scale = 4, scaleShift = 2;
   let vramWidth = 1024 * scale, vramHeight = 512 * scale;
 
+  /** @type {DrawAreaState} */
   const $gpu = {
     // draw area that applies to the vertices currently queued; the da* fields
     // can already hold a newer area that only takes effect in updateDrawArea()
@@ -21,10 +92,12 @@ mdlr('enge:webgl2', ({ include }) => {
   const vertexBuffer = createVertexBuffer();
 
   const canvas = document.getElementById('display');
+  /** @type {CanvasRenderingContext2D} */
   const ambilight = document.querySelector('#ambilight').getContext('2d', { alpha: false });
   ambilight.imageSmoothingEnabled = false;
 
 
+  /** @type {WebGL2RenderingContext} */
   let gl = null;
   try {
     gl = canvas.getContext("webgl2", {
@@ -47,6 +120,17 @@ mdlr('enge:webgl2', ({ include }) => {
   const [gl_blendColor, gl_blendFuncSeparate, gl_blendEquationSeparate, gl_enable, gl_disable, gl_texSubImage2D, gl_bindFramebuffer, gl_framebufferTexture2D, gl_blitFramebuffer, gl_enableVertexAttribArray, gl_vertexAttribPointer, gl_bindTexture, gl_texImage2D, gl_createFramebuffer]
     = [gl.blendColor, gl.blendFuncSeparate, gl.blendEquationSeparate, gl.enable, gl.disable, gl.texSubImage2D, gl.bindFramebuffer, gl.framebufferTexture2D, gl.blitFramebuffer, gl.enableVertexAttribArray, gl.vertexAttribPointer, gl.bindTexture, gl.texImage2D, gl.createFramebuffer].map(a => a.bind(gl));
 
+  /**
+   * @param {number} x1 - vertex 1 x
+   * @param {number} y1 - vertex 1 y
+   * @param {number} x2 - vertex 2 x
+   * @param {number} y2 - vertex 2 y
+   * @param {number} x3 - vertex 3 x
+   * @param {number} y3 - vertex 3 y
+   * @param {number} [x4] - vertex 4 x of a quad
+   * @param {number} [y4] - vertex 4 y of a quad
+   * @returns {boolean}
+   */
   const largePrimitive = (x1, y1, x2, y2, x3, y3, x4 = x3, y4 = y3) => {
     if (Math.abs(x1 - x2) > 1023) { return true; }
     if (Math.abs(x2 - x3) > 1023) { return true; }
@@ -63,6 +147,17 @@ mdlr('enge:webgl2', ({ include }) => {
 
   // conservative: only rejects primitives whose vertices are all beyond one
   // edge of the draw area; partially visible ones are clipped by the scissor
+  /**
+   * @param {number} x1 - vertex 1 x
+   * @param {number} y1 - vertex 1 y
+   * @param {number} x2 - vertex 2 x
+   * @param {number} y2 - vertex 2 y
+   * @param {number} x3 - vertex 3 x
+   * @param {number} y3 - vertex 3 y
+   * @param {number} [x4] - vertex 4 x of a quad
+   * @param {number} [y4] - vertex 4 y of a quad
+   * @returns {boolean}
+   */
   const outsideDrawArea = (x1, y1, x2, y2, x3, y3, x4 = x3, y4 = y3) => {
     if ((x1 < $gpu.daL) && (x2 < $gpu.daL) && (x3 < $gpu.daL) && (x4 < $gpu.daL)) { return true; }
     if ((x1 > $gpu.daR) && (x2 > $gpu.daR) && (x3 > $gpu.daR) && (x4 > $gpu.daR)) { return true; }
@@ -72,6 +167,29 @@ mdlr('enge:webgl2', ({ include }) => {
   }
 
   // PGXP triangle vertices: integer position plus the 1/16-pixel fraction
+  /**
+   * @param {VertexBuffer} buffer - where the vertices go
+   * @param {Uint16Array} frac - per packet word: the 1/16-pixel fraction of its vertex
+   * @param {number} x1 - vertex 1 x
+   * @param {number} y1 - vertex 1 y
+   * @param {number} xy1 - word index of vertex 1
+   * @param {number} u1 - vertex 1 u
+   * @param {number} v1 - vertex 1 v
+   * @param {number} c1 - vertex 1 colour
+   * @param {number} x2 - vertex 2 x
+   * @param {number} y2 - vertex 2 y
+   * @param {number} xy2 - word index of vertex 2
+   * @param {number} u2 - vertex 2 u
+   * @param {number} v2 - vertex 2 v
+   * @param {number} c2 - vertex 2 colour
+   * @param {number} x3 - vertex 3 x
+   * @param {number} y3 - vertex 3 y
+   * @param {number} xy3 - word index of vertex 3
+   * @param {number} u3 - vertex 3 u
+   * @param {number} v3 - vertex 3 v
+   * @param {number} c3 - vertex 3 colour
+   * @param {number} [cl] - the CLUT word
+   */
   const addPreciseVertices = (buffer, frac, x1, y1, xy1, u1, v1, c1, x2, y2, xy2, u2, v2, c2, x3, y3, xy3, u3, v3, c3, cl) => {
     buffer.addVertex(x1 + (frac[xy1] & 15) / 16, y1 + ((frac[xy1] >> 4) & 15) / 16, u1, v1, c1, cl);
     buffer.addVertex(x2 + (frac[xy2] & 15) / 16, y2 + ((frac[xy2] >> 4) & 15) / 16, u2, v2, c2, cl);
@@ -93,6 +211,7 @@ mdlr('enge:webgl2', ({ include }) => {
 
   // texel range of a textured polygon packet, over all 3 or 4 vertices; the
   // upper bound is made inclusive (max - 1 unless the range is one texel)
+  /** @param {Int32Array} data - the polygon packet's words */
   const polygonUVLimits = data => {
     const id = data[0] >>> 24;
     const per = (id & 0x10) ? 3 : 2, count = (id & 0x08) ? 4 : 3;
@@ -136,6 +255,16 @@ mdlr('enge:webgl2', ({ include }) => {
   // bounding box (native, inclusive) drawn by the current packet
   let pktL = 1024, pktT = 512, pktR = -1, pktB = -1;
 
+  /**
+   * @param {number} x1 - vertex 1 x
+   * @param {number} y1 - vertex 1 y
+   * @param {number} x2 - vertex 2 x
+   * @param {number} y2 - vertex 2 y
+   * @param {number} [x3] - vertex 3 x
+   * @param {number} [y3] - vertex 3 y
+   * @param {number} [x4] - vertex 4 x
+   * @param {number} [y4] - vertex 4 y
+   */
   const touchArea = (x1, y1, x2, y2, x3 = x2, y3 = y2, x4 = x3, y4 = y3) => {
     let l = Math.min(x1, x2, x3, x4), r = Math.max(x1, x2, x3, x4);
     let t = Math.min(y1, y2, y3, y4), b = Math.max(y1, y2, y3, y4);
@@ -190,6 +319,12 @@ mdlr('enge:webgl2', ({ include }) => {
 
   // copy the dirty cells overlapping a region and mark them clean; adjacent
   // dirty cells in a grid row are copied with one blit
+  /**
+   * @param {number} x - left
+   * @param {number} y - top
+   * @param {number} w - width
+   * @param {number} h - height
+   */
   const syncRegion = (x, y, w, h) => {
     const cx0 = x >> CELL_SHIFT, cx1 = (x + w - 1) >> CELL_SHIFT;
     const cy0 = y >> CELL_SHIFT, cy1 = (y + h - 1) >> CELL_SHIFT;
@@ -224,6 +359,13 @@ mdlr('enge:webgl2', ({ include }) => {
   // u/v bounds are the texel coordinates the primitive interpolates between,
   // anything outside 0..255 (wrapping) or an active texture window means the
   // whole page can be sampled
+  /**
+   * @param {number} cl - the CLUT word
+   * @param {number} u0 - smallest u
+   * @param {number} u1 - largest u
+   * @param {number} v0 - smallest v
+   * @param {number} v1 - largest v
+   */
   const syncTextureSource = (cl, u0, u1, v0, v1) => {
     if (!dirtyCount) { return; }
 
@@ -525,6 +667,13 @@ mdlr('enge:webgl2', ({ include }) => {
       }
     }
 
+    /**
+     * @param {Int32Array} data - the packet's words
+     * @param {number} c1 - word index of colour 1
+     * @param {number} xy1 - word index of vertex 1
+     * @param {number} c2 - word index of colour 2
+     * @param {number} xy2 - word index of vertex 2
+     */
     drawLine(data, c1, xy1, c2, xy2) {
       this.seenRender = true;
       this.updateDrawArea();
@@ -581,6 +730,21 @@ mdlr('enge:webgl2', ({ include }) => {
       }
     }
 
+    /**
+     * @param {Int32Array} data - the packet's words
+     * @param {number} c1 - word index of colour 1
+     * @param {number} xy1 - word index of vertex 1
+     * @param {number} c2 - word index of colour 2
+     * @param {number} xy2 - word index of vertex 2
+     * @param {number} c3 - word index of colour 3
+     * @param {number} xy3 - word index of vertex 3
+     * @param {number} [tx] - texture page x
+     * @param {number} [ty] - texture page y
+     * @param {number} [uv1] - word index of texture coordinate 1
+     * @param {number} [uv2] - word index of texture coordinate 2
+     * @param {number} [uv3] - word index of texture coordinate 3
+     * @param {number} [cl] - the CLUT word
+     */
     drawTriangle(data, c1, xy1, c2, xy2, c3, xy3, tx, ty, uv1, uv2, uv3, cl) {
       this.seenRender = true;
       this.updateDrawArea();
@@ -636,6 +800,12 @@ mdlr('enge:webgl2', ({ include }) => {
       buffer.addVertex(x3, y3, u3, v3, c3, cl);
     }
 
+    /**
+     * @param {number[]} data - [command, xy, size] words
+     * @param {number} tx - texture x
+     * @param {number} ty - texture y
+     * @param {number} cl - the CLUT word
+     */
     drawRectangle(data, tx, ty, cl) {
       this.seenRender = true;
       this.updateDrawArea();
@@ -805,6 +975,12 @@ mdlr('enge:webgl2', ({ include }) => {
     }
   }
 
+  /**
+   * @param {PacketWords} data - the packet's words
+   * @param {number} [index] - word index of the colour
+   * @param {boolean} [forceFlat] - whether the colour is never dithered
+   * @returns {number}
+   */
   function getColor(data, index = 0, forceFlat = false) {
     const mask = forceFlat || (data[0] & 0x10000000) ? 0x00f8f8f8 : 0x00ffffff;
     return (data[0] & 0xff000000) | (data[index] & mask);
@@ -813,6 +989,13 @@ mdlr('enge:webgl2', ({ include }) => {
   // split a native rectangle that may run past the right/bottom VRAM edge
   // into the up to four pieces it wraps into:
   // [offset x, offset y in the rectangle, vram x, vram y, width, height]
+  /**
+   * @param {number} x - left
+   * @param {number} y - top
+   * @param {number} w - width
+   * @param {number} h - height
+   * @returns {number[][]}
+   */
   function wrappedPieces(x, y, w, h) {
     const w1 = Math.min(w, 1024 - x), w2 = w - w1;
     const h1 = Math.min(h, 512 - y), h2 = h - h1;
@@ -856,6 +1039,10 @@ mdlr('enge:webgl2', ({ include }) => {
     gl_disable(gl.DEPTH_TEST);
   }
 
+  /**
+   * @param {VertexBuffer} vertexBuffer - the queued vertices
+   * @param {number} mode - blend mode 0-3, or 4 for opaque
+   */
   function flushBuffer(vertexBuffer, mode) {
     if (vertexBuffer.size()) {
       gl_enable(gl.DEPTH_TEST);
@@ -915,6 +1102,11 @@ mdlr('enge:webgl2', ({ include }) => {
     }
     if (!samePacket) { commitPacketArea(); }
   }
+  /**
+   * @param {WebGLRenderer} renderer - the renderer
+   * @param {PacketWords} data - the packet's words
+   * @returns {VertexBuffer}
+   */
   const getVertexBuffer = (renderer, data) => {
     updateMaskMode();
 
@@ -1025,6 +1217,10 @@ mdlr('enge:webgl2', ({ include }) => {
     maskDepthValid = true;
   }
 
+  /**
+   * @param {VramRect} rect - the VRAM area to show
+   * @returns {Uint8Array}
+   */
   const getDisplayArrays = ({ x, y, w, h }) => {
     vertexBuffer.addVertex(0, 0, x + 0, y + 0);
     vertexBuffer.addVertex(1024, 0, x + w, y + 0);
@@ -1049,6 +1245,7 @@ mdlr('enge:webgl2', ({ include }) => {
   const SCREEN_FILTER_Q1_SCALE = 4;
   const screenFilterActive = displayMode => (settings.screenFilter | 0) > 0 && (displayMode === 0 || displayMode === 1);
 
+  /** @type {WebGLFramebuffer} */
   const fb_screen = gl_createFramebuffer();
   let screenTextures = null;
 
@@ -1057,6 +1254,11 @@ mdlr('enge:webgl2', ({ include }) => {
   // doubling's diagonal pass reuses the previous o. Doublings that would
   // exceed this GPU's texture or viewport limit are dropped (the result is
   // then sampled bilinearly).
+  /**
+   * @param {number} w - native width
+   * @param {number} h - native height
+   * @param {number} wanted - how many doublings
+   */
   const ensureScreenTextures = (w, h, wanted) => {
     const max = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), maxViewport[0], maxViewport[1]);
     let levels = wanted;
@@ -1083,6 +1285,12 @@ mdlr('enge:webgl2', ({ include }) => {
 
   // runs the screen filter passes for the display area; returns the native
   // texture with the block mask and, for Super-xBR, the upscaled result
+  /**
+   * @param {WebGLRenderer} renderer - the renderer
+   * @param {VramRect} area - the display area
+   * @param {boolean} superXbr - whether to run the Super-xBR passes
+   * @param {number} levels - how many doublings
+   */
   const runScreenFilter = (renderer, area, superXbr, levels) => {
     const w = area.w, h = area.h;
     const t = ensureScreenTextures(w, h, levels);
@@ -1127,6 +1335,11 @@ mdlr('enge:webgl2', ({ include }) => {
     return { mask: t.n, result };
   }
 
+  /**
+   * @param {WebGLRenderer} renderer - the renderer
+   * @param {number} mode - what the display shader shows
+   * @param {VramRect} [region] - the VRAM area to show, all of it when left out
+   */
   const showDisplay = (renderer, mode, region = { x: 0, y: 0, w: 1024, h: 512 }) => {
     const program = renderer.programDisplay;
     const area = gpu.getDisplayArea();
@@ -1208,6 +1421,13 @@ mdlr('enge:webgl2', ({ include }) => {
   // attribute layout lives in a VAO per program, bound to that program's own
   // vertex buffer; attributes the linker optimised out (not among those link
   // gives) are skipped
+  /**
+   * @param {ScaledProgram} program - the program the vertex array is for
+   * @param {Record<string, number>} linked - the locations of its vertex inputs, by name
+   * @param {WebGLBuffer} buffer - the vertex buffer
+   * @param {VertexAttribute[]} attributes - the vertex inputs
+   * @param {number} [stride] - bytes per vertex
+   */
   const createVertexArray = (program, linked, buffer, attributes, stride = vertexStride) => {
     program.vao = gl.createVertexArray();
     gl.bindVertexArray(program.vao);
@@ -1220,6 +1440,12 @@ mdlr('enge:webgl2', ({ include }) => {
     }
     gl.bindVertexArray(null);
   }
+  /**
+   * @param {WebGLRenderer} renderer - the renderer
+   * @param {number} fmvFilter - 0 off, 1 smooth, 2 xBR
+   * @param {number} screenFilter - 0 off, 1 xBR, 2 Super-xBR
+   * @returns {DisplayProgram}
+   */
   const getDisplayProgram = (renderer, fmvFilter, screenFilter) => {
     const key = `${fmvFilter},${screenFilter}`;
     let program = renderer.displayPrograms.get(key);
@@ -1233,6 +1459,11 @@ mdlr('enge:webgl2', ({ include }) => {
     return program;
   }
 
+  /**
+   * @param {WebGLBuffer} displayBuffer - its vertex buffer
+   * @param {string[]} [defines] - the variant's defines
+   * @returns {DisplayProgram}
+   */
   const createProgramDisplay = (displayBuffer, defines = []) => {
     const { program, uniforms, attributes } = link(gl, shaders.vertex, shaders.displayScreen, defines);
     keepScaleUniforms(program, uniforms);
@@ -1242,6 +1473,7 @@ mdlr('enge:webgl2', ({ include }) => {
     program.mode = uniforms.u_mode;
     program.tvEffect = uniforms.u_tv_effect;
     program.screenHybrid = uniforms.u_screenHybrid;
+    gl.uniform1i(uniforms.u_texture, 0);
     gl.uniform1i(uniforms.u_screen, 1);
     gl.uniform1i(uniforms.u_screenMask, 2);
     program.drawArea = uniforms.u_draw;
@@ -1260,6 +1492,13 @@ mdlr('enge:webgl2', ({ include }) => {
   // since a shader holding every filter is slower even for nearest.
   // Variants are compiled on first use and kept.
   const filterDefine = f => [null, 'FILTER_BILINEAR', 'FILTER_BILINEAR', 'FILTER_XBR', 'FILTER_MMPX', 'FILTER_BICUBIC'][f] || null;
+  /**
+   * @param {WebGLRenderer} renderer - the renderer
+   * @param {boolean} checkMask - whether pixels with bit 15 are kept
+   * @param {number} textureFilter - the polygon texture filter
+   * @param {number} spriteFilter - the sprite texture filter
+   * @returns {RendererProgram}
+   */
   const getRendererProgram = (renderer, checkMask, textureFilter, spriteFilter) => {
     const key = (checkMask ? 1 : 0) | (textureFilter << 1) | (spriteFilter << 4) | (scaleShift << 7);
     let program = renderer.rendererPrograms.get(key);
@@ -1277,6 +1516,11 @@ mdlr('enge:webgl2', ({ include }) => {
     return program;
   }
 
+  /**
+   * @param {WebGLBuffer} renderBuffer - its vertex buffer
+   * @param {string[]} [defines] - the variant's defines
+   * @returns {RendererProgram}
+   */
   const createProgramRenderer = (renderBuffer, defines = []) => {
     const { program, uniforms, attributes } = link(gl, shaders.pixel, shaders.videoram, defines);
     keepScaleUniforms(program, uniforms);
@@ -1284,6 +1528,7 @@ mdlr('enge:webgl2', ({ include }) => {
     // others the 28-byte ones (flags and UV limits then read as 0)
     const full = defines.includes('TEXTURE_FILTERS');
     gl.useProgram(program);
+    gl.uniform1i(uniforms.u_texture, 0);
     program.setMask = uniforms.u_setMask;
     program.fullResTextures = uniforms.u_fullResTextures;
     program.textureFilter = uniforms.u_textureFilter;
@@ -1325,11 +1570,13 @@ mdlr('enge:webgl2', ({ include }) => {
     program.scale = uniforms.u_scale;
     program.scaleShift = uniforms.u_scaleShift;
   }
+  /** @param {ScaledProgram} program - a program that may use the scale uniforms */
   const setScaleUniforms = program => {
     gl.useProgram(program);
     if (program.scale) { gl.uniform1i(program.scale, scale); }
     if (program.scaleShift) { gl.uniform1i(program.scaleShift, scaleShift); }
   }
+  /** @param {WebGLRenderer} renderer - the renderer whose programs get the scale */
   const applyScaleUniforms = renderer => {
     for (const program of renderer.rendererPrograms.values()) { setScaleUniforms(program); }
     setScaleUniforms(renderer.programUpload);
@@ -1374,6 +1621,7 @@ mdlr('enge:webgl2', ({ include }) => {
     return program;
   }
 
+  /** @returns {WebGLTexture} */
   const createAndBindTexture = () => {
     const texture = gl.createTexture();
     gl_bindTexture(TEXTURE_2D, texture);
@@ -1384,6 +1632,11 @@ mdlr('enge:webgl2', ({ include }) => {
     return texture;
   }
 
+  /**
+   * @param {number} width - in pixels
+   * @param {number} height - in pixels
+   * @returns {WebGLTexture}
+   */
   const createDepthComponent = (width, height) => {
     const texture = createAndBindTexture();
     gl_texImage2D(TEXTURE_2D, 0, gl.DEPTH_COMPONENT16, width, height, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_SHORT, null);
@@ -1397,6 +1650,7 @@ mdlr('enge:webgl2', ({ include }) => {
   // supports textures, renderbuffers and viewports that large. 8x needs about
   // 320 MB of GPU memory (two RGBA8 textures and a 16-bit depth buffer) against
   // 80 MB at 4x. If the GPU refuses the allocation, 8x is not offered again.
+  /** @type {Int32Array} */
   const maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
   let allow8x = gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 8192 &&
     gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) >= 8192 &&
@@ -1417,11 +1671,17 @@ mdlr('enge:webgl2', ({ include }) => {
   let vram, vramDepth, vramShadow;
   // attachments are framebuffer state: they only change when the render
   // scale does; everything else only binds the framebuffers
+  /** @type {WebGLFramebuffer} */
   const fb_vram = gl_createFramebuffer();
+  /** @type {WebGLFramebuffer} */
   const fb_vramShadow = gl_createFramebuffer();
 
   // VRAM, depth and shadow textures at render scale n, or null when the GPU
   // cannot provide them (nothing is left allocated then)
+  /**
+   * @param {number} n - the render scale
+   * @returns {VramTextures|null}
+   */
   const createVramTextures = n => {
     for (let i = 0; i < 16 && gl.getError() !== gl.NO_ERROR; ++i) { }
     const w = 1024 * n, h = 512 * n;
@@ -1447,6 +1707,10 @@ mdlr('enge:webgl2', ({ include }) => {
     return null;
   }
 
+  /**
+   * @param {VramTextures} t - the textures
+   * @param {number} n - their render scale
+   */
   const attachVramTextures = (t, n) => {
     vram = t.color; vramDepth = t.depth; vramShadow = t.shadow;
     gl_bindFramebuffer(FRAMEBUFFER, fb_vram);
@@ -1493,13 +1757,16 @@ mdlr('enge:webgl2', ({ include }) => {
   }
 
   // native-resolution staging texture for readbacks
+  /** @type {WebGLTexture} */
   const cache = createAndBindTexture();
   gl_texImage2D(TEXTURE_2D, 0, RGBA, 1024, 512, 0, RGBA, UNSIGNED_BYTE, null);
 
   // native-resolution staging texture for uploads, raw 16-bit VRAM words
+  /** @type {WebGLTexture} */
   const upload = createAndBindTexture();
   gl_texImage2D(TEXTURE_2D, 0, gl.R16UI, 1024, 512, 0, gl.RED_INTEGER, gl.UNSIGNED_SHORT, null);
 
+  /** @type {WebGLFramebuffer} */
   const fb_cache = gl_createFramebuffer();
   gl_bindFramebuffer(FRAMEBUFFER, fb_cache);
   gl_framebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, cache, 0);
@@ -1518,8 +1785,25 @@ mdlr('enge:webgl2', ({ include }) => {
 mdlr('enge:webgl2:utils', () => {
 
   /**
-   *
-   * @returns vertex-buffer
+   * @typedef {Uint8Array & VertexBufferMethods} VertexBuffer - vertices of queued primitives
+   */
+
+  /**
+   * @typedef {object} VertexBufferMethods
+   * @property {(f: number, u0: number, v0: number, u1: number, v1: number) => void} setPrimitive - flags and UV limits of the primitive being added
+   * @property {(x: number, y: number, u: number, v: number, c?: number, cl?: number) => void} addVertex - adds a vertex
+   * @property {(n: number) => void} setStride - bytes per vertex: 36 with the filter data, 28 without
+   * @property {() => void} reset - empties it
+   * @property {(vertices: number) => boolean} canHold - whether that many more vertices fit
+   * @property {() => number} size - how many vertices it holds
+   * @property {() => Uint8Array} view - the bytes of its vertices
+   * @property {() => number} base - byte offset of its first vertex
+   * @property {() => number} bytes - byte length of its vertices
+   */
+
+  /**
+   * @param {boolean} [reverse] - whether it fills from the end (front to back drawing)
+   * @returns {VertexBuffer}
    */
   // layout: see vertexStride in enge:webgl2
   function createVertexBuffer(reverse = false) {

@@ -30,10 +30,15 @@ mdlr('enge:psx:pgxp', ({ include }) => {
   const debug = enabled && params.has('debug-pgxp');
 
   const VX = 0x100, VY = 0x200, VALID = VX | VY;
+  /** @param {number} f - a fraction (see frac above) */
   const lowF = (f) => f & (0x0f | VX);                                // x half
+  /** @param {number} f - a fraction (see frac above) */
   const highF = (f) => f & (0xf0 | VY);                               // y half
+  /** @param {number} f - a fraction (see frac above) */
   const toHigh = (f) => (f & VX) ? (((f & 15) << 4) | VY) : 0;         // x half moved to the y half
+  /** @param {number} f - a fraction (see frac above) */
   const toLow = (f) => (f & VY) ? (((f >> 4) & 15) | VX) : 0;          // y half moved to the x half
+  /** @param {number} reg - a GTE register */
   const isSxy = (reg) => reg >= 0x0c && reg <= 0x0f;
 
   // ALU kinds used by the recompiler in CPU mode (rec.js PGXP_ALU)
@@ -52,28 +57,61 @@ mdlr('enge:psx:pgxp', ({ include }) => {
   // into the scratchpad shadow too, which is harmless: they are never
   // written with a fraction, and entries only apply while the raw word
   // matches. The recompiler inlines the same expression (see INDEX_JS).
+  /** @param {number} addr - masked address */
   const shadowIndex = (addr) => (addr < 0x00800000 ? (addr & 0x001fffff) : (0x00200000 | (addr & 0x3ff))) >>> 2;
 
+  /**
+   * @param {number} rt - CPU register
+   * @param {number} value - the word it holds
+   * @param {number} frac - its fraction
+   */
   const setGpr = (rt, value, frac) => {
     gprRaw[rt] = value;
     gprFrac[rt] = frac;
   };
 
+  /**
+   * @param {number} addr - masked address
+   * @param {number} value - the word stored there
+   * @param {number} frac - its fraction
+   */
   const setMem = (addr, value, frac) => {
     const index = shadowIndex(addr);
     memRaw[index] = value;
     memFrac[index] = frac;
   };
 
+  /**
+   * @param {number} index - shadow index (see shadowIndex)
+   * @param {number} value - the word the memory holds now
+   * @returns {number}
+   */
   const memFracAt = (index, value) => (memFrac[index] && memRaw[index] === value) ? memFrac[index] : 0;
+  /**
+   * @param {number} r - CPU register
+   * @param {number} value - the word the register holds now
+   * @returns {number}
+   */
   const gprFracOf = (r, value) => (r && gprFrac[r] && gprRaw[r] === value) ? gprFrac[r] : 0;
+  /**
+   * @param {number} addr - masked address
+   * @returns {number}
+   */
   const wordOf = (addr) => addr < 0x00800000 ? map[(addr & 0x001fffff) >>> 2] : map[addr >>> 2];
 
   // a half of a mask keeps a coordinate when it covers all 11 bits the GPU uses
+  /**
+   * @param {number} f - a fraction
+   * @param {number} mask - the AND mask
+   */
   const keepByMask = (f, mask) =>
     (((mask & 0x7ff) === 0x7ff) ? lowF(f) : 0) | ((((mask >>> 16) & 0x7ff) === 0x7ff) ? highF(f) : 0);
 
   // per half: keep a fraction when exactly one operand has one for that half
+  /**
+   * @param {number} fa - the fraction of the first operand
+   * @param {number} fb - the fraction of the second operand
+   */
   const eitherHalf = (fa, fb) =>
     ((fa & VX) && !(fb & VX) ? lowF(fa) : (fb & VX) && !(fa & VX) ? lowF(fb) : 0) |
     ((fa & VY) && !(fb & VY) ? highF(fa) : (fb & VY) && !(fa & VY) ? highF(fb) : 0);
@@ -96,10 +134,15 @@ mdlr('enge:psx:pgxp', ({ include }) => {
   resetStats();
 
   const hex8 = (v) => (v >>> 0).toString(16).padStart(8, '0');
+  /** @param {number} pc - masked instruction address */
   const cpuAddress = (pc) => pc < 0x00800000 ? (0x80000000 | pc) >>> 0
     : (pc >= 0x01c00000 && pc < 0x01c80000) ? (0xbfc00000 + (pc - 0x01c00000)) >>> 0 : (0x1e000000 + pc) >>> 0;
   const wordAt = wordOf;
 
+  /**
+   * @param {string} reason - why a vertex is not precise
+   * @param {number} [pc] - masked address of the store
+   */
   const miss = (reason, pc) => {
     let m = stats.misses.get(reason);
     if (!m) { stats.misses.set(reason, m = { count: 0, pcs: new Map() }); }

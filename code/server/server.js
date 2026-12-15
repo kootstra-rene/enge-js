@@ -5,8 +5,23 @@ mdlr('enge:server', ({ include }) => {
   const { ensureCatalogs, buildBiosCatalog } = include('enge:server:catalog');
   const { addCloudRoutes } = include('enge:server:cloud');
   const { safeJoin, send, sendText, serveFile } = include('enge:server:files');
+  include('[decl]enge:server');
 
-  // Everything without a route is a file, from the emulator's folder first and then the games.
+  /**
+   * The folders the server works with, as the endpoint's configuration names them.
+   * @typedef {object} ServerOptions
+   * @property {string} docs - The emulator's own files
+   * @property {string} games - The games and BIOS images, with their catalogs
+   * @property {string} cloud - Where the cloud saves are kept
+   */
+
+  /**
+   * Everything without a route is a file, from the emulator's folder first and then the games.
+   * @param {Stream} stream - The request's
+   * @param {Headers} headers - The request's
+   * @param {string} requestPath - The path of the request
+   * @param {{ docs: string, games: string }} folders - Where to look, in this order
+   */
   const serveStatic = async (stream, headers, requestPath, { docs, games }) => {
     if (headers[':method'] !== 'GET' && headers[':method'] !== 'HEAD') {
       sendText(stream, 405, 'Method not allowed');
@@ -21,6 +36,9 @@ mdlr('enge:server', ({ include }) => {
     sendText(stream, 404, 'Not found');
   };
 
+  /**
+   * @param {ServerOptions} options - The endpoint's configuration
+   */
   const createRouter = async (options) => {
     const { docs, games, cloud } = options;
     await ensureCatalogs(path.resolve(games));

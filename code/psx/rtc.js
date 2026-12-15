@@ -1,5 +1,7 @@
 mdlr('enge:psx:rtc', ({ include }) => {
 
+  include('[decl]enge:psx');
+
   const r11x0 = new Float64Array(3); // counter value at last[n]
   const r11x4 = new Uint32Array(3);  // mode
   const r11x8 = new Uint32Array(3);  // target
@@ -60,6 +62,18 @@ mdlr('enge:psx:rtc', ({ include }) => {
       }
     }
 
+    if (hitTarget || hitOverflow) { eventsReached(id, mode, hitTarget, hitOverflow); }
+    return value;
+  }
+
+  /**
+   * Flags the events that occurred in the mode and raises the IRQ when one is enabled.
+   * @param {number} id - the counter
+   * @param {number} mode - its mode before the events were flagged
+   * @param {boolean} hitTarget - whether it reached its target
+   * @param {boolean} hitOverflow - whether it reached 0xffff
+   */
+  const eventsReached = (id, mode, hitTarget, hitOverflow) => {
     if (hitTarget) { r11x4[id] |= (1 << 11); }
     if (hitOverflow) { r11x4[id] |= (1 << 12); }
 
@@ -70,8 +84,7 @@ mdlr('enge:psx:rtc', ({ include }) => {
         raiseIrq(id);
       }
     }
-    return value;
-  }
+  };
 
   // Number of counter ticks until the next enabled IRQ event.
   const ticksToIrq = (id) => {
@@ -99,6 +112,7 @@ mdlr('enge:psx:rtc', ({ include }) => {
 
   // Sync mode bits (0-2) only matter while sync is enabled (bit 0); with sync
   // disabled every combination behaves as free running (key 0).
+  /** @param {number} mode - a counter's mode register */
   const syncKey = (mode) => (mode & 0x001) ? (mode & 0x007) : 0x000;
 
   // Counter ticks per CPU cycle, ignoring the gate. Timer 1 with the hblank
@@ -157,6 +171,10 @@ mdlr('enge:psx:rtc', ({ include }) => {
   // Advances counter `id` from last[id] to `clock`, splitting the time at the
   // hblank edges of the current scanline for timer 0. Vblank edges only occur
   // at scanline boundaries and are handled in dot.complete.
+  /**
+   * @param {number} id - the counter, 0-2
+   * @param {number} [clock] - the psx clock to advance to; now when left out
+   */
   const sync = (id, clock = psx.clock) => {
     let t = +last[id];
     if (clock <= t) { return; }
@@ -214,6 +232,10 @@ mdlr('enge:psx:rtc', ({ include }) => {
     return r11x0[id] & 0xffff;
   }
 
+  /**
+   * @param {number} id - the counter, 0-2
+   * @returns {number} its mode register, before reading clears the reached bits
+   */
   const getMode = (id) => {
     sync(id);
     const result = r11x4[id];
@@ -221,6 +243,10 @@ mdlr('enge:psx:rtc', ({ include }) => {
     return result;
   }
 
+  /**
+   * @param {number} id - the counter, 0-2
+   * @param {number} bits32 - what the CPU writes
+   */
   const setMode = (id, bits32) => {
     sync(id);
     // reached bits 11/12 are kept; they only clear when the mode is read
@@ -235,6 +261,10 @@ mdlr('enge:psx:rtc', ({ include }) => {
     reschedule();
   }
 
+  /**
+   * @param {number} id - the counter, 0-2
+   * @param {number} bits32 - what the CPU writes
+   */
   const setTarget = (id, bits32) => {
     sync(id);
     r11x8[id] = bits32 & 0xffff;
@@ -242,6 +272,10 @@ mdlr('enge:psx:rtc', ({ include }) => {
     reschedule();
   }
 
+  /**
+   * @param {number} id - the counter, 0-2
+   * @param {number} bits32 - what the CPU writes
+   */
   const setValue = (id, bits32) => {
     sync(id);
     r11x0[id] = bits32 & 0xffff;
@@ -307,6 +341,10 @@ mdlr('enge:psx:rtc', ({ include }) => {
   }
 
   const rtc = {
+    /**
+     * @param {number} reg - the register's address
+     * @returns {number|undefined}
+     */
     rd32: (reg) => {
       const id = (reg >> 4) & 3;
       switch (reg & 0xf) {
@@ -315,6 +353,11 @@ mdlr('enge:psx:rtc', ({ include }) => {
         case 0x8: return r11x8[id];
       }
     },
+    /**
+     * @param {number} reg - the register's address
+     * @param {number} data - what the CPU writes
+     * @returns {void}
+     */
     wr32: (reg, data) => {
       const id = (reg >> 4) & 3;
       switch (reg & 0xf) {
@@ -328,6 +371,7 @@ mdlr('enge:psx:rtc', ({ include }) => {
   dot.event = psx.addEvent(0, dot.complete.bind(dot));
 
   // fires when a counter may raise its next IRQ
+  /** @type {PsxEvent} */
   const irqEvent = psx.addEvent(0, () => {
     const clock = +psx.clock;
     for (let id = 0; id < 3; ++id) {

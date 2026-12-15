@@ -3,6 +3,15 @@ mdlr('enge:psx:gpu', ({ include }) => {
   const debugGame = new URLSearchParams(window.location.search).has('debug-game');
   let debugGpuCommandCount = 0;
 
+  /**
+   * @typedef {object} GpuRenderer - what the GPU draws with: the renderer module's window.renderer
+   * @property {(data: Int32Array, c1: number, xy1: number, c2: number, xy2: number) => void} drawLine - a line between two vertex words of a packet
+   * @property {(data: Int32Array, c1: number, xy1: number, c2: number, xy2: number, c3: number, xy3: number, tx?: number, ty?: number, uv1?: number, uv2?: number, uv3?: number, cl?: number) => void} drawTriangle - a triangle of three vertex words of a packet, textured when tx is given
+   * @property {(data: number[], tx: number, ty: number, cl: number) => void} drawRectangle - a rectangle of [command, xy, size] words
+   * @property {(x: number, y: number) => void} setDrawAreaOF - the drawing offset
+   */
+
+  /** @type {GpuRenderer} */
   const $renderer = renderer;
   const [drawLine, drawTriangle, drawRectangle, setDrawAreaOF] = [$renderer.drawLine, $renderer.drawTriangle, $renderer.drawRectangle, $renderer.setDrawAreaOF].map(a => a.bind($renderer));
 
@@ -30,6 +39,15 @@ mdlr('enge:psx:gpu', ({ include }) => {
   // The psx gives the first pixel of a span the start u/v without interpolation, gpus sample at the pixel
   // center. For flipped 2d sprites drawn as quads that samples one texel too far, compensate by adding one
   // to the flipped coordinate (same approach as duckstation/beetle-psx).
+  /**
+   * @param {Int32Array} data - the packet's words
+   * @param {number} xy0 - word index of vertex 0
+   * @param {number} xy1 - word index of vertex 1
+   * @param {number} xy2 - word index of vertex 2
+   * @param {number} uv0 - word index of the texture coordinate of vertex 0
+   * @param {number} uv1 - word index of the texture coordinate of vertex 1
+   * @param {number} uv2 - word index of the texture coordinate of vertex 2
+   */
   const flippedQuad = (data, xy0, xy1, xy2, uv0, uv1, uv2) => {
     const x0 = (data[xy0] << 21) >> 21, y0 = (data[xy0] << 5) >> 21;
     const x1 = (data[xy1] << 21) >> 21, y1 = (data[xy1] << 5) >> 21;
@@ -54,6 +72,10 @@ mdlr('enge:psx:gpu', ({ include }) => {
     if ((dvdx < 0 && dvdy === 0) || (dvdy < 0 && dvdx === 0)) { gpu.quadV = 1; }
   }
 
+  /**
+   * @param {Int32Array} data - the packet's words
+   * @param {() => void} cb - draws the packet; called twice for a semi-transparent textured one
+   */
   const renderTexture = (data, cb) => {
     const packetId = data[0] >>> 24;
 
@@ -96,6 +118,12 @@ mdlr('enge:psx:gpu', ({ include }) => {
   const isPolyLine = packetId => (packetId & 0xe8) === 0x48;
 
   // the terminator is checked at the start of every vertex after the first one
+  /**
+   * @param {number} packetId - the poly-line's command byte
+   * @param {number} index - word index in the packet
+   * @param {number} value - the word
+   * @returns {boolean}
+   */
   const isPolyLineTerminator = (packetId, index, value) => {
     if (index < 2) { return false; }
     if ((packetId & 0x10) && (index & 1)) { return false; }
@@ -118,6 +146,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
   const fifo = [];          // [word, cycle it reaches the FIFO, ...]
   let drawingUntil = 0;     // the GPU draws until this cycle
   let drawCycles = 0;       // drawing time of the word just executed
+  /** @returns {number} the CPU cycle count */
   const now = () => psx.clock;
   const queued = () => {
     let n = 0;
@@ -126,6 +155,11 @@ mdlr('enge:psx:gpu', ({ include }) => {
   };
   const busy = () => fifo.length > 0 || drawingUntil > now();
   // a line of dx by dy pixels: one pixel per GPU cycle (7/11 of a CPU cycle)
+  /**
+   * @param {number} a - vertex word of one end
+   * @param {number} b - vertex word of the other end
+   * @returns {number}
+   */
   const lineCycles = (a, b) => {
     const dx = Math.abs(((a << 21) >> 21) - ((b << 21) >> 21));
     const dy = Math.abs(((a << 5) >> 21) - ((b << 5) >> 21));
@@ -157,6 +191,13 @@ mdlr('enge:psx:gpu', ({ include }) => {
   const skipsField = () => (gpu.status & 0x00480400) === 0x00480000;
   const semiOrMask = packetId => (packetId & 0x02) !== 0 || (gpu.status & 0x00001000) !== 0;
 
+  /**
+   * @param {number} packetId - the polygon's command byte
+   * @param {number} a - vertex word
+   * @param {number} b - vertex word
+   * @param {number} c - vertex word
+   * @returns {number}
+   */
   const triangleTicks = (packetId, a, b, c) => {
     const ax = (a << 21) >> 21, ay = (a << 5) >> 21;
     const bx = (b << 21) >> 21, by = (b << 5) >> 21;
@@ -261,6 +302,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
   };
   let allowTextureDisable = 0; // GP1(09h)
 
+  /** @param {number} data - a GP0 word */
   const execute = data => {
     if (debugGame && debugGpuCommandCount < 64) {
       console.debug('[GPU] GP0', `0x${(data >>> 0).toString(16).padStart(8, '0')}`);
@@ -519,6 +561,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
 
     // GP0 from DMA and from the emulator itself: straight to the command
     // buffer, after the words the CPU queued
+    /** @param {number} data - a GP0 word */
     wr32r1810: data => {
       if (fifo.length) { sync(true); }
       renderCycles = 0;
@@ -538,6 +581,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
       sync(false);
     },
 
+    /** @param {number} data - a GP1 word */
     wr32r1814: data => {
       if (debugGame && debugGpuCommandCount < 128) {
         console.debug('[GPU] GP1', `0x${(data >>> 0).toString(16).padStart(8, '0')}`);

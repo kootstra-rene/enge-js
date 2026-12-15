@@ -16,6 +16,10 @@ mdlr('[test]enge:psx:spu-voices', ({ include, test }) => {
   const { hardware } = include('enge:psx:test-hw');
   const { spuHelpers } = include('enge:psx:test-spu');
 
+  /**
+   * @param {number} v
+   * @param {number} [n] - The digits
+   */
   const hex = (v, n = 4) => (v >>> 0).toString(16).padStart(n, '0');
 
   let m, hw, s;

@@ -57,7 +57,55 @@ mdlr('enge:psx:test-spu', ({ include }) => {
     ],
   };
 
+  /**
+   * A test machine (enge:psx:test-machine), with what the helpers use of it.
+   * @typedef {{
+   *   asm(addr: number, source: string): { labels: Object<string, number>, ... },
+   *   call(addr: number, ...args: number[]): { v0: number, v1: number },
+   *   idle(cycles: number): unknown,
+   *   idleUntil(predicate: () => boolean, cycles?: number, step?: number): number, ...
+   * }} TestMachine
+   */
+
+  /**
+   * A typed array over emulated RAM (enge:psx:test-hw), which knows its address there.
+   * @typedef {(Uint8Array|Int16Array) & { address: number }} RamBuffer
+   */
+
+  /**
+   * The hardware registers of a test machine under their nugget names (enge:psx:test-hw),
+   * with what the helpers use of them.
+   * @typedef {{
+   *   DPCR: number,
+   *   DMA_CTRL: Array<{ MADR: number, BCR: number, CHCR: number }>,
+   *   DMA_SPU: number,
+   *   SPU_VOICES: Array<{ sampleRate: number, sampleStartAddr: number, sampleRepeatAddr: number, adsrLo: number, adsrHi: number, ... }>,
+   *   SPU_DELAY: number,
+   *   SPU_CTRL: number,
+   *   SPU_STATUS: number,
+   *   SPU_RAM_DTA: number,
+   *   SPU_RAM_DTC: number,
+   *   SPU_VOL_MAIN_LEFT: number,
+   *   SPU_VOL_MAIN_RIGHT: number,
+   *   SPU_REVERB_LEFT: number,
+   *   SPU_REVERB_RIGHT: number,
+   *   SPU_REVERB_ADDR: number,
+   *   SPU_KEY_ON_LOW: number,
+   *   SPU_KEY_OFF_LOW: number,
+   *   SPU_KEY_OFF_HIGH: number,
+   *   SPU_PITCH_MOD_LOW: number,
+   *   SPU_PITCH_MOD_HIGH: number,
+   *   SPU_NOISE_EN_LOW: number,
+   *   SPU_NOISE_EN_HIGH: number,
+   *   SPU_REVERB_EN_LOW: number,
+   *   SPU_REVERB_EN_HIGH: number,
+   *   alloc(Type: Uint8ArrayConstructor|Int16ArrayConstructor, length: number): RamBuffer,
+   *   addressOf(array: RamBuffer): number, ...
+   * }} TestHardware
+   */
+
   // a golden capture: { magic, length, warmup, period, samples (Int16Array) }
+  /** @param {string} name - The golden's, in enge:psx:spu-golden-data */
   const golden = name => {
     const bytes = Uint8Array.from(atob(goldens[name]), c => c.charCodeAt(0));
     const view = new DataView(bytes.buffer);
@@ -69,6 +117,10 @@ mdlr('enge:psx:test-spu', ({ include }) => {
     };
   };
 
+  /**
+   * @param {TestMachine} m - The machine the helpers run on
+   * @param {TestHardware} hw - Its registers
+   */
   const spuHelpers = (m, hw) => {
     // spu_busy_wait: 3 cycles per loop, on the CPU
     const busy = m.asm(0x80017000, `

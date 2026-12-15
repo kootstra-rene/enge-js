@@ -33,18 +33,29 @@ mdlr('enge:psx:mdec', ({ include }) => {
     53, 60, 61, 54, 47, 55, 62, 63
   ];
 
+  /**
+   * @param {number} addr - RAM address of the tables
+   * @param {number} size - bytes sent
+   */
   const iqtab_init = (addr, size) => {
     for (let i = 0; i < size && i < 128; ++i) {
       iq[i] = map8[((addr + i) & 0x001fffff) >>> 0] & 0xff;
     }
   };
 
+  /** @param {number} addr - RAM address of the table */
   const scaletab_init = (addr) => {
     for (let i = 0; i < 64; ++i) {
       scaleTable[i] = map16[(((addr & 0x001fffff) >>> 1) + i) & 0xfffff];
     }
   };
 
+  /**
+   * @param {number} v - the value
+   * @param {number} lo - lowest value kept
+   * @param {number} hi - highest value kept
+   * @returns {number}
+   */
   const clamp = (v, lo, hi) => v < lo ? lo : (v > hi ? hi : v);
 
   // hardware IDCT: two matrix passes with the scale table, result rounded,
@@ -138,6 +149,11 @@ mdlr('enge:psx:mdec', ({ include }) => {
     }
   };
 
+  /**
+   * @param {Int32Array} rgb - 16x16 pixels, 0xBBGGRR
+   * @param {number} addr - RAM address to write to
+   * @param {number} stp - the mask bit (bit 15) of every pixel
+   */
   const putrgb15 = (rgb, addr, stp) => {
     const base = (addr & 0x001fffff) >>> 1;
     for (let i = 0; i < 256; ++i) {
@@ -149,6 +165,10 @@ mdlr('enge:psx:mdec', ({ include }) => {
     }
   };
 
+  /**
+   * @param {Int32Array} rgb - 16x16 pixels, 0xBBGGRR
+   * @param {number} addr - RAM address to write to
+   */
   const putrgb24 = (rgb, addr) => {
     const base = addr & 0x001fffff;
     for (let i = 0; i < 256; ++i) {
@@ -159,6 +179,11 @@ mdlr('enge:psx:mdec', ({ include }) => {
     }
   };
 
+  /**
+   * @param {Int32Array} yBlk - 8x8 luminance block
+   * @param {number} addr - RAM address to write to
+   * @param {number} bias - 0x80 for unsigned output, 0 for signed
+   */
   const putmono8 = (yBlk, addr, bias) => {
     const base = addr & 0x001fffff;
     for (let i = 0; i < 64; ++i) {
@@ -168,6 +193,11 @@ mdlr('enge:psx:mdec', ({ include }) => {
 
   // two pixels per byte, first pixel in the low nibble. The hardware rounds
   // the 8 bit value to 4 bits and saturates: min(15, (v + 8) >> 4)
+  /**
+   * @param {Int32Array} yBlk - 8x8 luminance block
+   * @param {number} addr - RAM address to write to
+   * @param {number} bias - 0x80 for unsigned output, 0 for signed
+   */
   const putmono4 = (yBlk, addr, bias) => {
     const base = addr & 0x001fffff;
     for (let i = 0; i < 32; ++i) {

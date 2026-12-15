@@ -1,5 +1,16 @@
 mdlr('enge:psx:test-hw', () => {
 
+  /**
+   * @typedef {object} Bus - what the registers use of a test machine (enge:psx:test-machine)
+   * @property {(addr: number) => number} read8 - a byte read over the bus
+   * @property {(addr: number) => number} read16 - a halfword read over the bus
+   * @property {(addr: number) => number} read32 - a word read over the bus
+   * @property {(addr: number, value: number) => void} write8 - a byte write over the bus
+   * @property {(addr: number, value: number) => void} write16 - a halfword write over the bus
+   * @property {(addr: number, value: number) => void} write32 - a word write over the bus
+   * @property {DataView} ram - the emulated RAM
+   */
+
   // The hardware registers of a test machine (enge:psx:test-machine) under
   // their nugget names (common/hardware/*.h), so ported test code can keep
   // writing `hw.SPU_CTRL = 0x8000` or `hw.DMA_CTRL[4].CHCR`. Every access
@@ -9,6 +20,7 @@ mdlr('enge:psx:test-hw', () => {
   // RAM (writes land there directly, without bus timing), and
   // hw.addressOf(array) gives its address back, for DMA.
 
+  /** @param {Bus} m - the test machine */
   const hardware = (m) => {
     const reg = (obj, name, addr, bits, signed = false) => {
       const read = bits === 8 ? m.read8 : bits === 16 ? m.read16 : m.read32;

@@ -286,8 +286,8 @@ mdlr('[web]enge:webgl2-app', ({ html, style, css, include }) => {
 
     /* margins, because the CSS compiler removes whitespace after a colon, even in a string */
     #quality::before { content: 'Render quality:'; margin-right: 0.25em; }
-    #overlay-toggle::after { content: 'On'; margin-left: 0.25em; }
-    #overlay-toggle[aria-pressed="true"]::after { content: 'Off'; }
+    #overlay-toggle::after { content: 'Off'; margin-left: 0.25em; }
+    #overlay-toggle[aria-pressed="false"]::after { content: 'On'; }
 
     /* network-menu is closed by a click on itself, so it must not have a box of its own */
     #network-menu { display: contents; }
@@ -431,6 +431,7 @@ mdlr('[web]enge:webgl2-app', ({ html, style, css, include }) => {
   `;
 
   style`
+    all: unset;
     display: contents;
   `;
 

@@ -21,8 +21,15 @@ mdlr('enge:psx:spu', ({ include }) => {
 
   const regs = new Map;
 
+  /**
+   * One chunk of samples on its way to the audio output.
+   * @typedef {{ left: Float32Array, right: Float32Array }} AudioChunk
+   */
+
   let outputPort = null;
+  /** @type {AudioChunk[]} */
   let pendingChunks = [];
+  /** @type {AudioChunk[]} */
   let fallbackQueue = [];
   let fallbackOffset = 0;
   let fallbackQueuedFrames = 0;
@@ -32,8 +39,10 @@ mdlr('enge:psx:spu', ({ include }) => {
   let fallbackCurR = 0;
   let fallbackNextL = 0;
   let fallbackNextR = 0;
+  /** @type {ScriptProcessorNode|null} */
   let fallbackNode = null;
 
+  /** @param {AudioChunk} message */
   const queueFallbackChunk = message => {
     fallbackQueue.push(message);
     fallbackQueuedFrames += message.left.length;
@@ -182,6 +191,16 @@ mdlr('enge:psx:spu', ({ include }) => {
 
 
 
+  // the voices written to key-on restart, and their ENDX bits clear
+  const serviceKeyOn = () => {
+    for (let i = 0; i < 24; ++i) {
+      if (!(keyOnPending & (1 << i))) { continue; }
+      voices[i].keyOn();
+      spu.ENDX &= ~(1 << i);
+    }
+    keyOnPending = 0;
+  };
+
   psx.addEvent(0, (self) => {
     psx.updateEvent(self, 768); // 1 sample
     if (!left || !right) { return; }
@@ -199,14 +218,7 @@ mdlr('enge:psx:spu', ({ include }) => {
     // Key-on is serviced every other sample, at least a sample after the
     // write: ENDX clears and the voice restarts (it fetches block headers
     // for three samples and starts its envelope on the fourth).
-    if (keyOnPending && !(totalSamples & 1) && totalSamples >= keyOnWrittenAt + 2) {
-      for (let i = 0; i < 24; ++i) {
-        if (!(keyOnPending & (1 << i))) { continue; }
-        voices[i].keyOn();
-        spu.ENDX &= ~(1 << i);
-      }
-      keyOnPending = 0;
-    }
+    if (keyOnPending && !(totalSamples & 1) && totalSamples >= keyOnWrittenAt + 2) { serviceKeyOn(); }
 
     let audio = [0.0, 0.0];
     let reverbLeft = 0.0, reverbRight = 0.0;

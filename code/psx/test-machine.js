@@ -27,6 +27,12 @@ mdlr('enge:psx:test-machine', ({ include }) => {
 
   const { assemble } = include('enge:psx:test-asm');
 
+  /** @typedef {ReturnType<typeof createRenderer>} TestRenderer - the renderer stub: VRAM on the CPU side, draws recorded */
+  /**
+   * @typedef {object} MachineOptions - how to build a test machine
+   * @property {TestRenderer} [renderer] - the renderer to use instead of a new stub
+   */
+
   const PSX_SPEED = 44100 * 768;
   const RETURN = 0x80000ff0;   // `call` returns here
   const IDLE = 0x80000f00;     // `idle` spins here, 16 cycles per pass
@@ -99,6 +105,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
 
   let active = null;
 
+  /** @param {MachineOptions} [options] - how to build the machine */
   const createMachine = (options = {}) => {
     if (active) { active.dispose(); }
 

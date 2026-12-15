@@ -26,6 +26,12 @@ mdlr('[test]enge:psx:load-timings', ({ include, test }) => {
 
   // A timed block as a function: skew loop, counter 2, the block, counter 2.
   // %0 is the sink ($v1), %1 and %2 the arguments ($a0, $a1).
+  /**
+   * @param {string} name - label of the function
+   * @param {string} body - the timed instructions
+   * @param {{ sinkInit?: boolean }} [options] - sinkInit: clear the sink ($v1) first
+   * @returns {string} the assembly source
+   */
   const timed = (name, body, { sinkInit = false } = {}) => `
     ${name}:
         ${sinkInit ? 'move  $v1, $zero' : ''}
