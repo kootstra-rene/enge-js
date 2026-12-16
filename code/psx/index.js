@@ -6,6 +6,7 @@ mdlr('enge:psx:index', ({ include }) => {
 
   const { readStorageStream, writeStorageStream } = include('enge:utils');
   const { parseCatalog } = include('enge:catalog-csv');
+  const { hasServer } = include('enge:server-presence');
   const { handleGamePads } = include('enge:psx:gamepad', { 'enge:psx:state': { machine } });
 
   /**
@@ -869,8 +870,9 @@ mdlr('enge:psx:index', ({ include }) => {
     // endpoints.json. A page from docs/ has its server where it is: on the root with
     // node server.js, and on /enge with the monitor. mdlr names the app's element after its
     // whole module id, [web]enge:webgl2-app.
-    const serverBase = document.querySelector('enge-webgl2-app')
-      ? `${window.location.origin}/enge`
+    const serverPrefix = document.querySelector('enge-webgl2-app') ? '/enge' : undefined;
+    const serverBase = serverPrefix
+      ? `${window.location.origin}${serverPrefix}`
       : new URL('.', window.location.href).href.replace(/\/$/, '');
     const cloudBase = serverBase;
     const gamesCsvUrl = `${serverBase}/games.csv`;
@@ -1320,6 +1322,25 @@ mdlr('enge:psx:index', ({ include }) => {
     document.getElementById('reload-window')?.addEventListener('click', () => window.location.reload());
     const cloudButton = document.getElementById('cloud-button');
     const networkMenu = document.getElementById('network-menu');
+    let withoutServer = false;
+    /** Fills the menu from the server; without one it only says so. Asked each time it opens, as a server can come. */
+    const loadNetworkMenu = async () => {
+      const found = await hasServer({ base: serverBase, prefix: serverPrefix }, (url, options) => fetch(url, options));
+      if (found === withoutServer) {
+        withoutServer = !found;
+        for (const item of networkMenu.querySelectorAll('li')) { item.hidden = withoutServer; }
+      }
+      if (found) {
+        void loadBiosCatalog();
+        void loadGameCatalog();
+        return;
+      }
+      const status = document.getElementById('bios-list-status');
+      if (status) {
+        status.hidden = false;
+        status.textContent = 'There is no game server here. Open a BIOS and games from your own files instead.';
+      }
+    };
     const closeNetworkMenuButton = document.getElementById('close-network-menu');
     const closeNetworkMenu = () => {
       if (!networkMenu) { return; }
@@ -1332,8 +1353,7 @@ mdlr('enge:psx:index', ({ include }) => {
       networkMenu.hidden = false;
       networkMenu.classList.add('open');
       cloudButton.setAttribute('aria-expanded', 'true');
-      void loadBiosCatalog();
-      void loadGameCatalog();
+      void loadNetworkMenu();
     });
     const overlayToggle = document.getElementById('overlay-toggle');
     overlayToggle?.addEventListener('click', () => {
