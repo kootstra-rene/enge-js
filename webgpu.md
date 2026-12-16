@@ -10,7 +10,7 @@ This backend draws PSX lines, triangles, rectangles, textures, and blended pixel
 - `docs/index-webgpu.html`: separate experimental entry page using the existing controls.
 - `docs/index-webgpu.js`: locally generated test bundle; regenerate from backing source.
 - `code/psx/index.js`: recognises WebGPU as a separate save-state variant.
-- `build.sh`: includes the `enge:psx:webgpu` bundle target.
+- `build.sh`: includes the `enge:page:webgpu` bundle target.
 
 ## Current capabilities
 

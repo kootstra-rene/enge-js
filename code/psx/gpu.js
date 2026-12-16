@@ -1,19 +1,14 @@
 mdlr('enge:psx:gpu', ({ include }) => {
 
-  const debugGame = new URLSearchParams(window.location.search).has('debug-game');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { psx, cpu, ram, map16, renderer, nextPrimitive } = machine;
+  const { hex } = include('enge:hex');
+
+  const debugGame = machine.params.has('debug-game');
   let debugGpuCommandCount = 0;
 
-  /**
-   * @typedef {object} GpuRenderer - what the GPU draws with: the renderer module's window.renderer
-   * @property {(data: Int32Array, c1: number, xy1: number, c2: number, xy2: number) => void} drawLine - a line between two vertex words of a packet
-   * @property {(data: Int32Array, c1: number, xy1: number, c2: number, xy2: number, c3: number, xy3: number, tx?: number, ty?: number, uv1?: number, uv2?: number, uv3?: number, cl?: number) => void} drawTriangle - a triangle of three vertex words of a packet, textured when tx is given
-   * @property {(data: number[], tx: number, ty: number, cl: number) => void} drawRectangle - a rectangle of [command, xy, size] words
-   * @property {(x: number, y: number) => void} setDrawAreaOF - the drawing offset
-   */
-
-  /** @type {GpuRenderer} */
-  const $renderer = renderer;
-  const [drawLine, drawTriangle, drawRectangle, setDrawAreaOF] = [$renderer.drawLine, $renderer.drawTriangle, $renderer.drawRectangle, $renderer.setDrawAreaOF].map(a => a.bind($renderer));
+  const [drawLine, drawTriangle, drawRectangle, setDrawAreaOF] = [renderer.drawLine, renderer.drawTriangle, renderer.drawRectangle, renderer.setDrawAreaOF].map(a => a.bind(renderer));
 
   const missing = new Set;
   const handlers = [];
@@ -24,9 +19,9 @@ mdlr('enge:psx:gpu', ({ include }) => {
   // while a polygon packet with at least one precise vertex is being drawn.
   const dmaFrac = new Uint16Array(4096);
   // looked up once, on first use (the pgxp module loads after this one):
-  // checking the global per packet was a measurable cost per primitive
+  // checking it per packet was a measurable cost per primitive
   let pgxpState = 0; // 0 not yet known, 1 off, 2 on
-  const pgxpOn = () => (pgxpState || (pgxpState = (typeof pgxp !== 'undefined' && pgxp.enabled) ? 2 : 1)) === 2;
+  const pgxpOn = () => (pgxpState || (pgxpState = (machine.pgxp?.enabled) ? 2 : 1)) === 2;
 
   // ?debug-pgxp: calls cb(wordIndex, word) for each vertex word of polygon packet
   // 0x20..0x3f. Layout: [cmd/color0, xy0, (uv0), (color1), xy1, (uv1), ...]
@@ -308,49 +303,166 @@ mdlr('enge:psx:gpu', ({ include }) => {
       console.debug('[GPU] GP0', `0x${(data >>> 0).toString(16).padStart(8, '0')}`);
       debugGpuCommandCount++;
     }
-    if (!gpu.imageWrite) {
-      if (dmaIndex > 0 && isPolyLine(dmaBuffer[0] >>> 24)) {
-        const packetId = dmaBuffer[0] >>> 24;
-        if (isPolyLineTerminator(packetId, dmaIndex, data) || dmaIndex === dmaBuffer.length) {
-          nextPrimitive();
-          handlers[packetId].call(gpu, dmaBuffer, dmaIndex);
-          dmaIndex = 0;
-          gpu.commandDone();
-        }
-        else {
-          // a vertex after the first ends a segment (gouraud: odd words)
-          const gouraud = (packetId & 0x10) !== 0;
-          if (gouraud ? (dmaIndex & 1) && dmaIndex >= 3 : dmaIndex >= 2) {
-            drawCycles += lineCycles(dmaBuffer[dmaIndex - (gouraud ? 2 : 1)], data);
-          }
-          dmaBuffer[dmaIndex++] = data;
-        }
-        return;
-      }
+    if (gpu.imageWrite) { imageWord(data); }
+    else if (dmaIndex > 0 && isPolyLine(dmaBuffer[0] >>> 24)) { polyLineWord(data); }
+    else { packetWord(data); }
+  };
 
-      dmaBuffer[dmaIndex++] = data;
+  // two pixels of a VRAM transfer
+  const imageWord = data => {
+    gpu.img.buffer[gpu.img.index++] = (data >>> 0) & 0xffff;
+    if (--gpu.transferTotal <= 0) { gpu.imgTransferComplete(gpu.img); return; }
 
-      if (dmaIndex === 1) {
-        gpu.packetSize = packetSizes[data >>> 24];
-      }
+    gpu.img.buffer[gpu.img.index++] = (data >>> 16) & 0xffff;
+    if (--gpu.transferTotal <= 0) { gpu.imgTransferComplete(gpu.img); }
+  };
 
-      if (dmaIndex === gpu.packetSize) {
-        var packetId = dmaBuffer[0] >>> 24;
-        if (pgxpState !== 1 && packetId >= 0x20 && packetId < 0x40 && pgxpOn() && pgxp.debug) { pgxp.noteDirect((packetId & 0x08) ? 4 : 3); }
-        nextPrimitive();
-        handlers[packetId].call(gpu, dmaBuffer);
-        if ((packetId & 0xe8) === 0x40) { drawCycles += lineCycles(dmaBuffer[1], dmaBuffer[(packetId & 0x10) ? 3 : 2]); }
-        else { renderCycles += renderTime(packetId, dmaBuffer); }
-        dmaIndex = 0;
-        gpu.commandDone();
-      }
+  // a word of a poly-line after its command
+  const polyLineWord = data => {
+    const packetId = dmaBuffer[0] >>> 24;
+    if (isPolyLineTerminator(packetId, dmaIndex, data) || dmaIndex === dmaBuffer.length) {
+      nextPrimitive();
+      handlers[packetId].call(gpu, dmaBuffer, dmaIndex);
+      dmaIndex = 0;
+      gpu.commandDone();
+      return;
     }
-    else {
-      gpu.img.buffer[gpu.img.index++] = (data >>> 0) & 0xffff;
-      if (--gpu.transferTotal <= 0) { gpu.imgTransferComplete(gpu.img); return; }
+    // a vertex after the first ends a segment (gouraud: odd words)
+    const gouraud = (packetId & 0x10) !== 0;
+    if (gouraud ? (dmaIndex & 1) && dmaIndex >= 3 : dmaIndex >= 2) {
+      drawCycles += lineCycles(dmaBuffer[dmaIndex - (gouraud ? 2 : 1)], data);
+    }
+    dmaBuffer[dmaIndex++] = data;
+  };
 
-      gpu.img.buffer[gpu.img.index++] = (data >>> 16) & 0xffff;
-      if (--gpu.transferTotal <= 0) { gpu.imgTransferComplete(gpu.img); return; }
+  // a word of any other packet, which is drawn with its last one
+  const packetWord = data => {
+    dmaBuffer[dmaIndex++] = data;
+    if (dmaIndex === 1) { gpu.packetSize = packetSizes[data >>> 24]; }
+    if (dmaIndex !== gpu.packetSize) { return; }
+
+    const packetId = dmaBuffer[0] >>> 24;
+    if (isPolygon(packetId) && pgxpOn() && machine.pgxp.debug) { machine.pgxp.noteDirect((packetId & 0x08) ? 4 : 3); }
+    nextPrimitive();
+    handlers[packetId].call(gpu, dmaBuffer);
+    if ((packetId & 0xe8) === 0x40) { drawCycles += lineCycles(dmaBuffer[1], dmaBuffer[(packetId & 0x10) ? 3 : 2]); }
+    else { renderCycles += renderTime(packetId, dmaBuffer); }
+    dmaIndex = 0;
+    gpu.commandDone();
+  };
+
+  const isPolygon = packetId => (packetId >= 0x20) && (packetId < 0x40);
+
+  // The walk of a display list (dmaLinkedListStep): where the next word is, how many the node still
+  // has, and how many have gone. Kept here for the functions below, as a walk makes no objects.
+  let listAddr = 0;
+  let listLeft = 0;
+  let listWords = 0;
+
+  const nextListWord = () => {
+    const word = ram.getInt32(listAddr, true);
+    listAddr += 4; --listLeft; ++listWords;
+    return word;
+  };
+
+  // skips the rest of the node
+  const listInvalid = (header, word) => {
+    const packetId = word >>> 24;
+    if (!missing.has(packetId)) {
+      missing.add(packetId);
+      console.warn('invalid packetId:', hex(packetId, 2), hex(header), hex(word));
+    }
+    listWords += listLeft;
+    listLeft = 0;
+  };
+
+  const listPolyLine = packetId => {
+    let i = 0;
+    for (; i < 4096; ++i) {
+      const value = nextListWord();
+      if (isPolyLineTerminator(packetId, i, value)) { break; }
+      dmaBuffer[i] = value;
+    }
+    if (listLeft < 0) { return; } // a packet running past its node is dropped
+    nextPrimitive();
+    handlers[packetId].call(gpu, dmaBuffer, i);
+    gpu.updated = true;
+  };
+
+  const listPacket = packetId => {
+    // polygons may carry PGXP sub-pixel vertex positions
+    const precise = isPolygon(packetId) && pgxpOn();
+    const packetAddr = listAddr;
+    const size = packetSizes[packetId];
+    let anyFrac = 0;
+    for (let i = 0; i < size; ++i) {
+      const at = listAddr;
+      dmaBuffer[i] = nextListWord();
+      if (precise) { anyFrac |= (dmaFrac[i] = machine.pgxp.fracAt(at, dmaBuffer[i])); }
+    }
+    if (listLeft < 0) { return; } // a packet running past its node is dropped
+    if (precise && machine.pgxp.debug) { notePolygonVertices(packetId, (i, word) => machine.pgxp.noteVertex(packetAddr + 4 * i, word, dmaFrac[i]), dmaBuffer); }
+    nextPrimitive();
+    gpu.pgxpFrac = anyFrac ? dmaFrac : null;
+    handlers[packetId].call(gpu, dmaBuffer, 0);
+    gpu.pgxpFrac = null;
+    if ((packetId & 0xe0) !== 0x40) { addRenderTime(renderTime(packetId, dmaBuffer)); }
+    gpu.updated = true;
+  };
+
+  /**
+   * Sends a node's words to GP0.
+   * @param {number} node - its address
+   * @returns {number} its header
+   */
+  const walkListNode = node => {
+    const header = ram.getInt32(node, true);
+    listAddr = (node + 4) & 0x001ffffc;
+    listLeft = header >>> 24;
+    ++listWords;
+    while (listLeft > 0) {
+      // GP0(A0h) inside the list: following words are pixel data (DR_LOAD)
+      if (gpu.imageWrite) { gpu.wr32r1810(nextListWord()); continue; }
+      const word = ram.getInt32(listAddr, true) >>> 0;
+      const packetId = word >>> 24;
+      if (packetSizes[packetId] === 0) { listInvalid(header, word); }
+      else if (isPolyLine(packetId)) { listPolyLine(packetId); }
+      else { listPacket(packetId); }
+    }
+    return header;
+  };
+
+  // GPUSTAT.13 is the interlace field (1 when not interlaced), .31 the
+  // odd field while it is being displayed (0 during the vertical blank)
+  const updateField = (interlaced, oddField) => {
+    if (interlaced) {
+      if (oddField) { gpu.status = (gpu.status & ~0x80002000) | (gpu.inVBlank ? 0 : 0x80000000); }
+      else { gpu.status = (gpu.status | 0x2000) & 0x7fffffff; }
+      return;
+    }
+    gpu.status |= 0x2000;
+    const oddLine = gpu.hline + (gpu.frame & 1); // toggle even/odd on every frame
+    if ((oddLine & 1) === 1) { gpu.status |= 0x80000000; }
+    else { gpu.status &= 0x7fffffff; }
+  };
+
+  const endFrame = () => {
+    const frameUpdated = gpu.updated;
+    if (gpu.updated) { ++gpu.internalFrame; }
+    gpu.updated = false;
+    // a display range without a vertical blank still interrupts once a frame
+    if (!gpu.vblankIrqRaised) { cpu.raiseIrq(0x0001); }
+    gpu.vblankIrqRaised = false;
+    gpu.hline = 0;
+    ++gpu.frame;
+    if (debugGame && (gpu.frame % 60) === 0) {
+      console.debug('[GPU] frame', JSON.stringify({
+        frame: gpu.frame,
+        internalFrame: gpu.internalFrame,
+        updated: frameUpdated,
+        status: `0x${(gpu.status >>> 0).toString(16)}`,
+        display: gpu.getDisplayArea()
+      }));
     }
   };
 
@@ -437,10 +549,8 @@ mdlr('enge:psx:gpu', ({ include }) => {
       let vsync = PAL ? 314 : 263;
       let halfheight = (gpu.dispB - gpu.dispT) >> 1;
       let center = PAL ? 163 : 136;
-      let vblankend = center - halfheight;
-      let vblankbegin = center + halfheight;
-      if (vblankbegin > vsync) { vblankbegin = vsync; }
-      if (vblankend < 0) { vblankend = 0; }
+      const vblankend = Math.max(center - halfheight, 0);
+      const vblankbegin = Math.min(center + halfheight, vsync);
 
       // the vertical blank as GP1(07h) sets it (and as the root counters
       // gate on it); the VBlank IRQ is raised as it starts
@@ -451,59 +561,16 @@ mdlr('enge:psx:gpu', ({ include }) => {
       }
       gpu.inVBlank = inVBlank;
 
-      // GPUSTAT.13 is the interlace field (1 when not interlaced), .31 the
-      // odd field while it is being displayed (0 during the vertical blank)
       // odd/even field, changing two lines before the frame ends (measured)
-      const oddField = ((gpu.frame + (scanline >= vsync - 2 ? 1 : 0)) & 1) === 1;
-      if (interlaced) {
-        if (oddField) {
-          gpu.status = (gpu.status & ~0x80002000) | (inVBlank ? 0 : 0x80000000);
-        }
-        else {
-          gpu.status = (gpu.status | 0x2000) & 0x7fffffff;
-        }
-      }
-      else {
-        gpu.status |= 0x2000;
-        const oddLine = gpu.hline + (gpu.frame & 1); // toggle even/odd on every frame
-        if ((oddLine & 1) === 1) {
-          gpu.status |= 0x80000000;
-        }
-        else {
-          gpu.status &= 0x7fffffff;
-        }
-      }
-      if (gpu.hline === vblankbegin) {
-        renderer.onVBlankBegin();
-      }
-      if (gpu.hline === vblankend) {
-        renderer.onVBlankEnd();
-      }
+      updateField(interlaced, ((gpu.frame + (scanline >= vsync - 2 ? 1 : 0)) & 1) === 1);
+
+      if (gpu.hline === vblankbegin) { renderer.onVBlankBegin(); }
+      if (gpu.hline === vblankend) { renderer.onVBlankEnd(); }
       if (!interlaced && ((gpu.hline >= vblankbegin) || (gpu.hline < vblankend))) {
         // always even during vlbank.
         gpu.status &= 0x7fffffff;
       }
-      if (++gpu.hline >= vsync) {
-        const frameUpdated = gpu.updated;
-        if (gpu.updated) {
-          ++gpu.internalFrame;
-        }
-        gpu.updated = false;
-        // a display range without a vertical blank still interrupts once a frame
-        if (!gpu.vblankIrqRaised) { cpu.raiseIrq(0x0001); }
-        gpu.vblankIrqRaised = false;
-        gpu.hline = 0;
-        ++gpu.frame;
-        if (debugGame && (gpu.frame % 60) === 0) {
-          console.debug('[GPU] frame', JSON.stringify({
-            frame: gpu.frame,
-            internalFrame: gpu.internalFrame,
-            updated: frameUpdated,
-            status: `0x${(gpu.status >>> 0).toString(16)}`,
-            display: gpu.getDisplayArea()
-          }));
-        }
-      }
+      if (++gpu.hline >= vsync) { endFrame(); }
     },
 
     rd32r1810: function () {
@@ -1005,7 +1072,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
       if (!(addr & 0x007fffff)) { return 0x10; }
       var transferSize = (blck >> 16) * (blck & 0xFFFF) << 1;
       // games can park code in VRAM and read it back, so this must invalidate
-      clearCodeCache(addr, transferSize << 1);
+      machine.clearCodeCache(addr, transferSize << 1);
 
       gpu.transferTotal -= transferSize;
 
@@ -1044,81 +1111,21 @@ mdlr('enge:psx:gpu', ({ include }) => {
     // links are ignored; a list may loop forever, as on hardware.
     dmaLinkedListStep: function (addr, budget) {
       if (fifo.length) { sync(true); }
-      if (dmaIndex !== 0) { abort('not implemented') }
+      if (dmaIndex !== 0) { machine.abort('not implemented') }
 
-      const data = dmaBuffer;
-      let words = 0;
+      listWords = 0;
       let node = addr & 0x001ffffc;
-      while (words < budget) {
-        addr = node;
-        let header = ram.getInt32(addr, true);
-        let nitem = header >>> 24;
-
-        addr = (addr + 4) & 0x001ffffc; ++words;
-
-        while (nitem > 0) {
-          // GP0(A0h) inside the list: following words are pixel data (DR_LOAD)
-          if (gpu.imageWrite) {
-            gpu.wr32r1810(ram.getInt32(addr, true));
-            addr += 4; --nitem; ++words;
-            continue;
-          }
-          const packetWord = ram.getInt32(addr, true) >>> 0;
-          const packetId = packetWord >>> 24;
-          if (packetSizes[packetId] === 0) {
-            if (!missing.has(packetId)) {
-              missing.add(packetId);
-              console.warn('invalid packetId:', hex(packetId, 2), hex(header), hex(packetWord));
-            }
-            // skip the rest of the node
-            words += nitem;
-            nitem = 0;
-            break;
-          }
-          else if (((packetId >= 0x48) && (packetId < 0x50)) || ((packetId >= 0x58) && (packetId < 0x60))) {
-            let i = 0;
-            for (; i < 4096; ++i) {
-              const value = ram.getInt32(addr, true);
-              addr += 4; --nitem; ++words;
-
-              if (isPolyLineTerminator(packetId, i, value)) { break; }
-              data[i] = value;
-            }
-            if (nitem < 0) { break; } // a packet running past its node is dropped
-            nextPrimitive();
-            handlers[packetId].call(gpu, data, i);
-            gpu.updated = true;
-          }
-          else {
-            // polygons (0x20..0x3f) may carry PGXP sub-pixel vertex positions
-            const precise = (packetId >= 0x20) && (packetId < 0x40) && pgxpOn();
-            const packetAddr = addr;
-            let anyFrac = 0;
-            for (var i = 0; i < packetSizes[packetId]; ++i) {
-              data[i] = ram.getInt32(addr, true);
-              if (precise) { anyFrac |= (dmaFrac[i] = pgxp.fracAt(addr, data[i])); }
-              addr += 4; --nitem;
-              ++words;
-            }
-            if (nitem < 0) { break; } // a packet running past its node is dropped
-            if (precise && pgxp.debug) { notePolygonVertices(packetId, (i, word) => pgxp.noteVertex(packetAddr + 4 * i, word, dmaFrac[i]), data); }
-            nextPrimitive();
-            gpu.pgxpFrac = anyFrac ? dmaFrac : null;
-            handlers[packetId].call(gpu, data, 0);
-            gpu.pgxpFrac = null;
-            if ((packetId & 0xe0) !== 0x40) { addRenderTime(renderTime(packetId, data)); }
-            gpu.updated = true;
-          }
-        }
-        if (header & 0x00800000) { return { next: header & 0x00ffffff, words, done: true }; }
+      while (listWords < budget) {
+        const header = walkListNode(node);
+        if (header & 0x00800000) { return { next: header & 0x00ffffff, words: listWords, done: true }; }
         node = header & 0x001ffffc;
         // the FIFO fills up once the GPU falls behind the walk: stop here
         // and go on when it has caught up (see dma.js gpuPaced). Walking
         // DMA_RUN_AHEAD cycles ahead keeps the steps (events) few.
-        if (drawStart > now() + words + DMA_RUN_AHEAD) { break; }
+        if (drawStart > now() + listWords + DMA_RUN_AHEAD) { break; }
       }
 
-      return { next: node, words, done: false };
+      return { next: node, words: listWords, done: false };
     },
 
     // a whole list at once (at most 1M words): what the DMA controller does a
@@ -1139,7 +1146,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
         //return (blck >> 16) * (blck & 0xFFFF);
         throw 43;
       }
-      if (blck >= 0x10000) { abort('unexpected blck size'); }
+      if (blck >= 0x10000) { machine.abort('unexpected blck size'); }
       if (blck === 0) { blck = 0x10000; }
       addr = addr & 0x001fffff;
       let transferSize = blck;
@@ -1151,7 +1158,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
       }
       ram.setInt32(addr, 0x00ffffff, true);
 
-      clearCodeCache(addr, transferSize << 2);
+      machine.clearCodeCache(addr, transferSize << 2);
       return transferSize;
     },
   }

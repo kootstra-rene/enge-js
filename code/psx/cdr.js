@@ -1,6 +1,9 @@
 mdlr('enge:psx:cdr', ({ include }) => {
 
-  include('[decl]enge:psx');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { PSX_SPEED, psx, cpu, map8, map16 } = machine;
+  const { hex } = include('enge:hex');
 
   /**
    * @typedef {object} RemoteFile - one file of a disc on the server, read in HTTP range chunks
@@ -26,8 +29,7 @@ mdlr('enge:psx:cdr', ({ include }) => {
 
   /** @typedef {{ file: RemoteFile, chunkIndex: number, done: boolean }} RemoteRead - the chunk a read waits for */
 
-  const cdDebug = new URLSearchParams(window.location.search).has('debug-cd') ||
-    window.localStorage.getItem('enge-debug-cdrom') === '1';
+  const cdDebug = machine.params.has('debug-cd');
   const cdLog = (...args) => {
     if (cdDebug) { console.debug('[CDR]', ...args.map(value =>
       typeof value === 'object' ? JSON.stringify(value) : value)); }
@@ -282,6 +284,291 @@ mdlr('enge:psx:cdr', ({ include }) => {
     rearmCmdEvent();
   };
 
+  const readCycles = () => PSX_SPEED / ((mode & 0x80) ? 150 : 75);
+
+  // What each command does when the drive gets to it, and what its second response does, by number:
+  // scheduleAsync gives the number of the second one (Pause 09h: 90h).
+  /** @type {Object<number, () => void>} */
+  const commands = {
+    0x00: () => { },
+    0x01: () => {
+      if (shellOpen) {
+        enqueueEvent(3, statusCode);
+      }
+      else if (!sectorData8.length) {
+        enqueueEvent(5, 0x01);
+      }
+      else {
+        enqueueEvent(3, statusCode | 0x02);
+        statusCode &= ~0x10;
+      }
+    },
+    0x02: () => {
+      if (!((params[0] === 0) && (params[1] === 0) && (params[2] === 0))) {
+        seekLoc = (btoi(params[0]) * (60 * 75)) +
+          (btoi(params[1]) * (75)) +
+          (btoi(params[2]));
+      }
+      else {
+        seekLoc = currLoc;
+      }
+      setlocPending = true;
+      enqueueEvent(3, driveStatus());
+    },
+    0x03: () => {
+      if ((params.length === 0 || params[0] === 0) && setlocPending) {
+        currLoc = seekLoc;
+      }
+      setlocPending = false;
+      if (params.length === 1) {
+        currTrack = tracks[btoi(params[0])];
+        currLoc = seekLoc = currTrack.begin + 150;
+      }
+      setReadEvent(readCycles() >>> 0);
+      ncmdread = 0x03;
+      enqueueEvent(3, 0x82);
+    },
+    0x06: () => {
+      debugReadSectors = 0;
+      setReadEvent(readCycles() >>> 0);
+      ncmdread = 0x06;
+      enqueueEvent(3, ackStatus);
+      if (setlocPending) { currLoc = seekLoc; }
+      setlocPending = false;
+    },
+    0x07: () => {
+      enqueueEvent(3, 0x00);
+      scheduleAsync(0x1000, 0x70);
+      status |= 0x80;
+    },
+    0x70: () => {
+      enqueueEvent(2, 0x02);
+    },
+    0x08: () => {
+      enqueueEvent(3, 0x02);
+      scheduleAsync(((mode & 0x80) ? 0x18a6076 : 0xd38aca) >>> 0, 0x80);
+      status |= 0x80;
+    },
+    0x80: () => {
+      enqueueEvent(2, 0x00);
+    },
+    0x09: () => {
+      pushResults(statusCode | 0x20);
+      // hardware (ps1-tests cdrom/timing): Pause completes after ~1.01M cycles
+      // at single speed and ~1.04M at double speed
+      scheduleAsync((mode & 0x80) ? 1036808 : 1011910, 0x90);
+      status |= 0xA0;
+      setIrq(3);
+    },
+    0x90: () => {
+      statusCode = (statusCode & ~0x20) | 0x02;
+      pushResults(statusCode);
+      status = (status & ~0x80) | 0x20;
+      setIrq(2);
+    },
+    0x99: () => {
+      statusCode = (statusCode & ~0xA0) | 0x02;
+      pushResults(statusCode);
+      status = (status & ~0x80) | 0x20;
+      setIrq(4);
+    },
+    0x0A: () => {
+      enqueueEvent(3, 0x02);
+      scheduleAsync(0x1000, 0xA0);
+      status |= 0x80;
+    },
+    0xA0: () => {
+      enqueueEvent(2, 0x02);
+    },
+    0x0B: () => {
+      enqueueEvent(3, driveStatus());
+      mute = true;
+    },
+    0x0C: () => {
+      enqueueEvent(3, driveStatus());
+      mute = false;
+    },
+    0x0D: () => {
+      filterFile = params[0];
+      filterChan = params[1];
+      enqueueEvent(3, driveStatus());
+    },
+    0x0E: () => {
+      enqueueEvent(3, driveStatus());
+      mode = params[0];
+    },
+    0x0F: () => {
+      enqueueEvent(3, driveStatus(), mode, 0, filterFile, filterChan);
+    },
+    0x10: () => {
+      if (!headerRead) {
+        pushResults(statusCode | 0x01, 0x80);
+        status = (status & ~0x80) | 0x20;
+        setIrq(5);
+        return;
+      }
+      const offset = sectorOffset + 12;
+      pushResults(
+        sectorData8[offset + 0],
+        sectorData8[offset + 1],
+        sectorData8[offset + 2],
+        sectorData8[offset + 3],
+        sectorData8[offset + 4],
+        sectorData8[offset + 5],
+        sectorData8[offset + 6],
+        sectorData8[offset + 7],
+      );
+      status = (status & ~0x80) | 0x20;
+      setIrq(3);
+    },
+    0x11: () => {
+      // Pregap (index 0) counts down to the track's index 1 start.
+      const relativeLoc = currLoc - 150 - currTrack.begin;
+      const loc = Math.abs(relativeLoc);
+      let mm = (loc / (60 * 75)) >> 0;
+      let ss = ((loc / (75)) >> 0) % 60;
+      let st = loc % 75;
+      pushResults(itob(currTrack.id), relativeLoc < 0 ? 0x00 : 0x01, itob(mm), itob(ss), itob(st));
+      // Absolute MSF includes the disc's 150-sector lead-in.
+      pushResults(itob((currLoc / 75) / 60));
+      pushResults(itob((currLoc / 75) % 60));
+      pushResults(itob(currLoc % 75));
+      status = (status & ~0x80) | 0x20;
+      setIrq(3);
+    },
+    0x12: () => {
+      scheduleAsync(0x1000, 0x120);
+      statusCode |= 0x02;
+      pushResults(statusCode);
+      status |= 0x20;
+      setIrq(3);
+    },
+    0x120: () => {
+      statusCode |= 0x02;
+      const loc = currLoc - 150;
+      let amm = (loc / (60 * 75)) >> 0;
+      let ass = ((loc / (75)) >> 0) % 60;
+      let ast = loc % 75;
+      pushResults(0x82, itob(currTrack.id), 1, itob(amm), itob(ass), itob(ast), 0, 0);
+      status = (status & ~0x80) | 0x20;
+      setIrq(1);
+    },
+    0x13: () => {
+      statusCode |= 0x02;
+      pushResults(statusCode, 0x01, itob(tracks.length - 1));
+      status = (status & ~0x80) | 0x20;
+      setIrq(3);
+    },
+    0x14: () => {
+      let mmss = 0;
+      let track = tracks[btoi(params[0])];
+      if (!track) {
+        statusCode |= 0x10;
+        pushResults(0x11, 0x80);
+        status = (status & ~0x80) | 0x20;
+        setIrq(5);
+        return;
+      }
+      if (params[0] === 0) {
+        mmss = floor((track.end + 150) / 75);
+      }
+      else {
+        mmss = floor((track.begin + 150) / 75);
+      }
+      statusCode |= 0x02;
+      pushResults(statusCode, itob(floor(mmss / 60)), itob(floor(mmss % 60)));
+      status = (status & ~0x80) | 0x20;
+      setIrq(3);
+    },
+    0x15: () => {
+      setlocPending = false;
+      scheduleAsync(seekCycles(seekLoc, currLoc), 0x150);
+      enqueueEvent(3, 0x42);
+      status |= 0x80;
+    },
+    0x150: () => {
+      enqueueEvent(2, 0x2);
+      currLoc = seekLoc;
+      selectTrack(currLoc);
+    },
+    0x16: () => {
+      setlocPending = false;
+      scheduleAsync(seekCycles(seekLoc, currLoc), 0x160);
+      enqueueEvent(3, 0x42);
+      status |= 0x80;
+    },
+    0x160: () => {
+      enqueueEvent(2, 0x2);
+      currLoc = seekLoc;
+      selectTrack(currLoc);
+    },
+    0x19: () => {
+      // Test 04h starts SCEx reading and returns status, not the controller
+      // version. Dragoon retries drive initialization if it sees 99h here.
+      // Test 05h stops SCEx reading and returns total/success counters.
+      if (testSubcommand === 0x04) {
+        statusCode |= 0x02; // Test 04h forces the spindle motor on.
+        pushResults(statusCode);
+      }
+      else if (testSubcommand === 0x05) {
+        // SCEx exists only in the lead-in. Dragoon deliberately seeks into
+        // the data track to verify that the counters remain zero there.
+        const licensed = !shellOpen && currLoc < 150 && sectorData8.length && tracks.some(track => track.data) ? 1 : 0;
+        pushResults(licensed, licensed);
+      }
+      else {
+        pushResults(0x99, 0x02, 0x01, 0xc3);
+      }
+      status = (status & ~0x80) | 0x20;
+      setIrq(3);
+    },
+    0x1A: () => {
+      scheduleAsync(0x4a00, 0x1A0);
+      pushResults(statusCode);
+      status |= 0x20;
+      setIrq(3);
+    },
+    0x1A0: () => {
+      if (sectorData8.length) {
+        // Keep the historical eNGE branding in the CD-ROM response. Crash
+        // Bash was tested with this marker and still passes its startup
+        // checks, so compatibility does not require replacing it with SCEA.
+        pushResults(0x02, 0x00, 0x20, 0x00, 0x65, 0x4e, 0x47, 0x45); // eNGE
+        cdLog('GetID response', '02 00 20 00 65 4e 47 45 (eNGE)');
+        status = (status & ~0x80) | 0x20;
+        setIrq(2);
+      }
+      else {
+        statusCode |= 0x10;
+        pushResults(0x11, 0x80);
+        status = (status & ~0x80) | 0x20;
+        setIrq(5);
+      }
+    },
+    0x1B: () => {
+      debugReadSectors = 0;
+      setReadEvent(readCycles() >>> 0);
+      ncmdread = 0x1B;
+      enqueueEvent(3, ackStatus);
+      if (setlocPending) { currLoc = seekLoc; }
+      setlocPending = false;
+    },
+    0x1E: () => {
+      scheduleAsync(0x1000, 0x1E0);
+      enqueueEvent(3, 0x02);
+    },
+    0x1E0: () => {
+      enqueueEvent(2, 0x02);
+    },
+    [INVALID_COMMAND]: () => {
+      enqueueEvent(5, 0x03, 0x40);
+    },
+    [SHELL_OPENED]: () => {
+      // The shell was opened while the drive was busy (reading, playing, seeking).
+      enqueueEvent(5, statusCode | 0x01, 0x08);
+    },
+  };
+
   /** @param {PsxEvent} self */
   const completeCmd = (self) => {
     unsetEvent(self);
@@ -289,9 +576,6 @@ mdlr('enge:psx:cdr', ({ include }) => {
       setEvent(self, 64);
       return;
     }
-    const readCycles = PSX_SPEED / ((mode & 0x80) ? 150 : 75);
-    const loc = currLoc - 150;
-
     const isCommand = ncmdctrl !== 0 && psx.clock >= cmdClock;
     if (!isCommand && !(asyncCode !== 0 && psx.clock >= asyncClock)) {
       rearmCmdEvent();
@@ -321,312 +605,9 @@ mdlr('enge:psx:cdr', ({ include }) => {
       rearmCmdEvent();
       return;
     }
-    switch (currentCommand) {
-      case 0x00: break;
-      case 0x01:
-        if (shellOpen) {
-          enqueueEvent(3, statusCode);
-        }
-        else if (!sectorData8.length) {
-          enqueueEvent(5, 0x01);
-        }
-        else {
-          enqueueEvent(3, statusCode | 0x02);
-          statusCode &= ~0x10;
-        }
-        break;
-
-      case 0x02:
-        if (!((params[0] === 0) && (params[1] === 0) && (params[2] === 0))) {
-          seekLoc = (btoi(params[0]) * (60 * 75)) +
-            (btoi(params[1]) * (75)) +
-            (btoi(params[2]));
-        }
-        else {
-          seekLoc = currLoc;
-        }
-        setlocPending = true;
-        enqueueEvent(3, driveStatus());
-        break;
-
-      case 0x03:
-        if ((params.length === 0 || params[0] === 0) && setlocPending) {
-          currLoc = seekLoc;
-        }
-        setlocPending = false;
-        if (params.length === 1) {
-          currTrack = tracks[btoi(params[0])];
-          currLoc = seekLoc = currTrack.begin + 150;
-        }
-        setReadEvent(readCycles >>> 0);
-        ncmdread = 0x03;
-        enqueueEvent(3, 0x82);
-        break;
-
-      case 0x06:
-        debugReadSectors = 0;
-        setReadEvent(readCycles >>> 0);
-        ncmdread = 0x06;
-        enqueueEvent(3, ackStatus);
-        if (setlocPending) { currLoc = seekLoc; }
-        setlocPending = false;
-        break;
-
-      case 0x07:
-        enqueueEvent(3, 0x00);
-        scheduleAsync(0x1000, 0x70);
-        status |= 0x80;
-        break
-
-      case 0x70:
-        enqueueEvent(2, 0x02);
-        break;
-
-      case 0x08:
-        enqueueEvent(3, 0x02);
-        scheduleAsync(((mode & 0x80) ? 0x18a6076 : 0xd38aca) >>> 0, 0x80);
-        status |= 0x80;
-        break;
-      case 0x80:
-        enqueueEvent(2, 0x00);
-        break;
-
-      case 0x09:
-        pushResults(statusCode | 0x20);
-        // hardware (ps1-tests cdrom/timing): Pause completes after ~1.01M cycles
-        // at single speed and ~1.04M at double speed
-        scheduleAsync((mode & 0x80) ? 1036808 : 1011910, 0x90);
-        status |= 0xA0;
-        setIrq(3);
-        break;
-      case 0x90:
-        statusCode = (statusCode & ~0x20) | 0x02;
-        pushResults(statusCode);
-        status = (status & ~0x80) | 0x20;
-        setIrq(2);
-        break;
-      case 0x99:
-        statusCode = (statusCode & ~0xA0) | 0x02;
-        pushResults(statusCode);
-        status = (status & ~0x80) | 0x20;
-        setIrq(4);
-        break;
-
-      case 0x0A:
-        enqueueEvent(3, 0x02);
-        scheduleAsync(0x1000, 0xA0);
-        status |= 0x80;
-        break;
-      case 0xA0:
-        enqueueEvent(2, 0x02);
-        break;
-
-      case 0x0B:
-        enqueueEvent(3, driveStatus());
-        mute = true;
-        break;
-
-      case 0x0C:
-        enqueueEvent(3, driveStatus());
-        mute = false;
-        break;
-
-      case 0x0D:
-        filterFile = params[0];
-        filterChan = params[1];
-        enqueueEvent(3, driveStatus());
-        break;
-
-      case 0x0E:
-        enqueueEvent(3, driveStatus());
-        mode = params[0];
-        break;
-
-      case 0x0F:
-        enqueueEvent(3, driveStatus(), mode, 0, filterFile, filterChan);
-        break;
-
-      case 0x10: {
-        if (!headerRead) {
-          pushResults(statusCode | 0x01, 0x80);
-          status = (status & ~0x80) | 0x20;
-          setIrq(5);
-          break;
-        }
-        const offset = sectorOffset + 12;
-        pushResults(
-          sectorData8[offset + 0],
-          sectorData8[offset + 1],
-          sectorData8[offset + 2],
-          sectorData8[offset + 3],
-          sectorData8[offset + 4],
-          sectorData8[offset + 5],
-          sectorData8[offset + 6],
-          sectorData8[offset + 7],
-        );
-        status = (status & ~0x80) | 0x20;
-        setIrq(3);
-      } break;
-
-      case 0x11: {
-        // Pregap (index 0) counts down to the track's index 1 start.
-        const relativeLoc = currLoc - 150 - currTrack.begin;
-        const loc = Math.abs(relativeLoc);
-        let mm = (loc / (60 * 75)) >> 0;
-        let ss = ((loc / (75)) >> 0) % 60;
-        let st = loc % 75;
-        pushResults(itob(currTrack.id), relativeLoc < 0 ? 0x00 : 0x01, itob(mm), itob(ss), itob(st));
-        // Absolute MSF includes the disc's 150-sector lead-in.
-        pushResults(itob((currLoc / 75) / 60));
-        pushResults(itob((currLoc / 75) % 60));
-        pushResults(itob(currLoc % 75));
-        status = (status & ~0x80) | 0x20;
-        setIrq(3);
-      } break;
-
-      case 0x12:
-        scheduleAsync(0x1000, 0x120);
-        statusCode |= 0x02;
-        pushResults(statusCode);
-        status |= 0x20;
-        setIrq(3);
-        break;
-      case 0x120:
-        statusCode |= 0x02;
-        let amm = (loc / (60 * 75)) >> 0;
-        let ass = ((loc / (75)) >> 0) % 60;
-        let ast = loc % 75;
-        pushResults(0x82, itob(currTrack.id), 1, itob(amm), itob(ass), itob(ast), 0, 0);
-        status = (status & ~0x80) | 0x20;
-        setIrq(1);
-        break;
-
-      case 0x13:
-        statusCode |= 0x02;
-        pushResults(statusCode, 0x01, itob(tracks.length - 1));
-        status = (status & ~0x80) | 0x20;
-        setIrq(3);
-        break;
-
-      case 0x14: {
-        let mmss = 0;
-        let track = tracks[btoi(params[0])];
-        if (!track) {
-          statusCode |= 0x10;
-          pushResults(0x11, 0x80);
-          status = (status & ~0x80) | 0x20;
-          setIrq(5);
-          break;
-        }
-        if (params[0] === 0) {
-          mmss = floor((track.end + 150) / 75);
-        }
-        else {
-          mmss = floor((track.begin + 150) / 75);
-        }
-        statusCode |= 0x02;
-        pushResults(statusCode, itob(floor(mmss / 60)), itob(floor(mmss % 60)));
-        status = (status & ~0x80) | 0x20;
-        setIrq(3);
-      } break;
-
-      case 0x15:
-        setlocPending = false;
-        scheduleAsync(seekCycles(seekLoc, currLoc), 0x150);
-        enqueueEvent(3, 0x42);
-        status |= 0x80;
-        break;
-      case 0x150:
-        enqueueEvent(2, 0x2);
-        currLoc = seekLoc;
-        selectTrack(currLoc);
-        break;
-
-      case 0x16:
-        setlocPending = false;
-        scheduleAsync(seekCycles(seekLoc, currLoc), 0x160);
-        enqueueEvent(3, 0x42);
-        status |= 0x80;
-        break;
-      case 0x160:
-        enqueueEvent(2, 0x2);
-        currLoc = seekLoc;
-        selectTrack(currLoc);
-        break;
-
-      case 0x19:
-        // Test 04h starts SCEx reading and returns status, not the controller
-        // version. Dragoon retries drive initialization if it sees 99h here.
-        // Test 05h stops SCEx reading and returns total/success counters.
-        if (testSubcommand === 0x04) {
-          statusCode |= 0x02; // Test 04h forces the spindle motor on.
-          pushResults(statusCode);
-        }
-        else if (testSubcommand === 0x05) {
-          // SCEx exists only in the lead-in. Dragoon deliberately seeks into
-          // the data track to verify that the counters remain zero there.
-          const licensed = !shellOpen && currLoc < 150 && sectorData8.length && tracks.some(track => track.data) ? 1 : 0;
-          pushResults(licensed, licensed);
-        }
-        else {
-          pushResults(0x99, 0x02, 0x01, 0xc3);
-        }
-        status = (status & ~0x80) | 0x20;
-        setIrq(3);
-        break;
-
-      case 0x1A:
-        scheduleAsync(0x4a00, 0x1A0);
-        pushResults(statusCode);
-        status |= 0x20;
-        setIrq(3);
-        break;
-      case 0x1A0:
-        if (sectorData8.length) {
-          // Keep the historical eNGE branding in the CD-ROM response. Crash
-          // Bash was tested with this marker and still passes its startup
-          // checks, so compatibility does not require replacing it with SCEA.
-          pushResults(0x02, 0x00, 0x20, 0x00, 0x65, 0x4e, 0x47, 0x45); // eNGE
-          cdLog('GetID response', '02 00 20 00 65 4e 47 45 (eNGE)');
-          status = (status & ~0x80) | 0x20;
-          setIrq(2);
-        }
-        else {
-          statusCode |= 0x10;
-          pushResults(0x11, 0x80);
-          status = (status & ~0x80) | 0x20;
-          setIrq(5);
-        }
-        break;
-
-      case 0x1B:
-        debugReadSectors = 0;
-        setReadEvent(readCycles >>> 0);
-        ncmdread = 0x1B;
-        enqueueEvent(3, ackStatus);
-        if (setlocPending) { currLoc = seekLoc; }
-        setlocPending = false;
-        break;
-
-      case 0x1E:
-        scheduleAsync(0x1000, 0x1E0);
-        enqueueEvent(3, 0x02);
-        break;
-      case 0x1E0:
-        enqueueEvent(2, 0x02);
-        break;
-
-      case INVALID_COMMAND:
-        enqueueEvent(5, 0x03, 0x40);
-        break;
-
-      case SHELL_OPENED:
-        // The shell was opened while the drive was busy (reading, playing, seeking).
-        enqueueEvent(5, statusCode | 0x01, 0x08);
-        break;
-
-      default: abort(hex(currentCommand, 2));
-    }
+    const command = commands[currentCommand];
+    if (command) { command(); }
+    else { machine.abort(hex(currentCommand, 2)); }
     if (isCommand) { resetparams(); }
     rearmCmdEvent();
   };
@@ -728,7 +709,7 @@ mdlr('enge:psx:cdr', ({ include }) => {
       } break;
 
       default:
-        abort(hex(ncmdread, 2));
+        machine.abort(hex(ncmdread, 2));
     }
   };
 
@@ -861,101 +842,126 @@ mdlr('enge:psx:cdr', ({ include }) => {
     });
   };
 
-  const readSector = (readLoc) => {
-    const lba = readLoc - 150;
-    selectTrack(readLoc);
-    if (remoteImage) {
-      const location = locateSector(remoteImage.fileSectors, lba);
-      if (!location) { return READ_MISSING; }
-      const [fileIndex, fileSector] = location;
-      const file = remoteImage.files[fileIndex];
-      const byteOffset = fileSector * remoteSectorSize;
-      const chunkIndex = Math.floor(byteOffset / remoteChunkSize);
-      const chunkOffset = byteOffset - chunkIndex * remoteChunkSize;
-      const chunk = file.chunks.get(chunkIndex);
+  // The three kinds of disc each put a sector where readSector finds it (sectorData8 from sectorOffset),
+  // and answer READ_DATA when they did.
 
-      if (!chunk || chunkOffset + remoteSectorSize > chunk.length) {
-        // A settled request whose chunk is gone was evicted; fetch it again.
-        if (!remoteRead || remoteRead.file !== file || remoteRead.chunkIndex !== chunkIndex || remoteRead.done) {
-          cdLog('sector cache miss; requesting range', { readLoc, file: fileIndex, chunk: chunkIndex });
-          const read = { file, chunkIndex, done: false };
-          fetchRemoteChunk(file, fileIndex, chunkIndex).then(() => {
-            read.done = true;
-            if (remoteRead === read && ncmdread) { setEvent(eventRead, 0); }
-          }, error => abort(error.message));
-          remoteRead = read;
-        }
-        return READ_PENDING;
-      }
-      touchRemoteChunk(file, chunkIndex);
+  /** @param {Uint8Array} sector - the sector's bytes */
+  const useSector = (sector) => {
+    remoteSector.set(sector);
+    sectorData8 = new Int8Array(remoteSector.buffer);
+    sectorData16 = new Int16Array(remoteSector.buffer);
+    sectorOffset = 0;
+    return READ_DATA;
+  };
 
-      // Read ahead while the current range is still being consumed. This is
-      // especially important for CDDA tracks, where a cache miss is audible.
-      if (chunkOffset + (remoteSectorSize * 32) >= chunk.length &&
-        (chunkIndex + 1) * remoteChunkSize < file.size) {
-        fetchRemoteChunk(file, fileIndex, chunkIndex + 1).catch(error => {
-          console.warn('CD read-ahead failed:', error.message);
-        });
-      }
+  /**
+   * Has a chunk fetched for a read, unless it is on its way; the read goes on when it is there.
+   * @param {RemoteFile} file
+   * @param {number} fileIndex
+   * @param {number} chunkIndex
+   * @param {number} readLoc - for the log
+   */
+  const requestChunk = (file, fileIndex, chunkIndex, readLoc) => {
+    // A settled request whose chunk is gone was evicted; fetch it again.
+    const waiting = remoteRead && remoteRead.file === file && remoteRead.chunkIndex === chunkIndex && !remoteRead.done;
+    if (waiting) { return; }
+    cdLog('sector cache miss; requesting range', { readLoc, file: fileIndex, chunk: chunkIndex });
+    const read = { file, chunkIndex, done: false };
+    fetchRemoteChunk(file, fileIndex, chunkIndex).then(() => {
+      read.done = true;
+      if (remoteRead === read && ncmdread) { setEvent(eventRead, 0); }
+    }, error => machine.abort(error.message));
+    remoteRead = read;
+  };
 
-      remoteSector.set(chunk.subarray(chunkOffset, chunkOffset + remoteSectorSize));
-      sectorData8 = new Int8Array(remoteSector.buffer);
-      sectorData16 = new Int16Array(remoteSector.buffer);
-      sectorOffset = 0;
+  const loadRemoteSector = (lba, readLoc) => {
+    const location = locateSector(remoteImage.fileSectors, lba);
+    if (!location) { return READ_MISSING; }
+    const [fileIndex, fileSector] = location;
+    const file = remoteImage.files[fileIndex];
+    const byteOffset = fileSector * remoteSectorSize;
+    const chunkIndex = Math.floor(byteOffset / remoteChunkSize);
+    const chunkOffset = byteOffset - chunkIndex * remoteChunkSize;
+    const chunk = file.chunks.get(chunkIndex);
+
+    if (!chunk || chunkOffset + remoteSectorSize > chunk.length) {
+      requestChunk(file, fileIndex, chunkIndex, readLoc);
+      return READ_PENDING;
     }
-    else if (localImage) {
-      const location = locateSector(localImage.fileSectors, lba);
-      if (!location) { return READ_MISSING; }
-      const [fileIndex, fileSector] = location;
-      const file = localImage.files[fileIndex];
-      const byteOffset = fileSector * remoteSectorSize;
-      remoteSector.set(file.subarray(byteOffset, byteOffset + remoteSectorSize));
-      sectorData8 = new Int8Array(remoteSector.buffer);
-      sectorData16 = new Int16Array(remoteSector.buffer);
-      sectorOffset = 0;
-    }
-    else {
-      const byteOffset = lba * 2352;
-      if (byteOffset < 0 || byteOffset + 2352 > sectorData8.length) { return READ_MISSING; }
-      sectorOffset = byteOffset;
-    }
-    headerRead = true;
+    touchRemoteChunk(file, chunkIndex);
 
-    if (cdDebug && (readLoc < 20 || readLoc % 75 === 0)) {
+    // Read ahead while the current range is still being consumed. This is
+    // especially important for CDDA tracks, where a cache miss is audible.
+    if (chunkOffset + (remoteSectorSize * 32) >= chunk.length &&
+      (chunkIndex + 1) * remoteChunkSize < file.size) {
+      fetchRemoteChunk(file, fileIndex, chunkIndex + 1).catch(error => {
+        console.warn('CD read-ahead failed:', error.message);
+      });
+    }
+
+    return useSector(chunk.subarray(chunkOffset, chunkOffset + remoteSectorSize));
+  };
+
+  const loadLocalSector = (lba) => {
+    const location = locateSector(localImage.fileSectors, lba);
+    if (!location) { return READ_MISSING; }
+    const [fileIndex, fileSector] = location;
+    const byteOffset = fileSector * remoteSectorSize;
+    return useSector(localImage.files[fileIndex].subarray(byteOffset, byteOffset + remoteSectorSize));
+  };
+
+  const loadImageSector = (lba) => {
+    const byteOffset = lba * 2352;
+    if (byteOffset < 0 || byteOffset + 2352 > sectorData8.length) { return READ_MISSING; }
+    sectorOffset = byteOffset;
+    return READ_DATA;
+  };
+
+  const loadSector = (lba, readLoc) => {
+    if (remoteImage) { return loadRemoteSector(lba, readLoc); }
+    return localImage ? loadLocalSector(lba) : loadImageSector(lba);
+  };
+
+  // ?debug-cd: the names in the root directory, which is in the sector that was read
+  const logRootDirectory = () => {
+    const entries = [];
+    for (let offset = 24; offset < 24 + 2048;) {
+      const length = sectorData8[sectorOffset + offset] & 0xff;
+      if (!length) { break; }
+      const nameLength = sectorData8[sectorOffset + offset + 32] & 0xff;
+      const name = Array.from(sectorData8.slice(
+        sectorOffset + offset + 33,
+        sectorOffset + offset + 33 + nameLength
+      ), byte => String.fromCharCode(byte & 0xff)).join('');
+      entries.push(name);
+      offset += length;
+    }
+    cdLog('root directory entries', entries);
+  };
+
+  // ?debug-cd: the sector that was read
+  const logSector = (lba, readLoc) => {
+    if (readLoc < 20 || readLoc % 75 === 0) {
       cdLog('sector ready', { readLoc, track: currTrack.id, data: !!currTrack.data, audio: !!currTrack.audio });
     }
+    if (debugSectorLogCount >= 64) { return; }
+    const header = Array.from(sectorData8.slice(sectorOffset + 0x0f, sectorOffset + 0x15), byte =>
+      String.fromCharCode(byte & 0xff)).join('');
+    cdLog('sector ready', {
+      lba: readLoc - 150,
+      readLoc,
+      track: currTrack.id,
+      mode: mode & 0x30,
+      header,
+      bytes: Array.from(sectorData8.slice(sectorOffset, sectorOffset + 16), byte =>
+        (byte & 0xff).toString(16).padStart(2, '0')).join(' ')
+    });
+    debugSectorLogCount++;
+    if (lba === 22 && (mode & 0x30) === 0) { logRootDirectory(); }
+  };
 
-    if (cdDebug && debugSectorLogCount < 64) {
-      const header = Array.from(sectorData8.slice(sectorOffset + 0x0f, sectorOffset + 0x15), byte =>
-        String.fromCharCode(byte & 0xff)).join('');
-      cdLog('sector ready', {
-        lba: readLoc - 150,
-        readLoc,
-        track: currTrack.id,
-        mode: mode & 0x30,
-        header,
-        bytes: Array.from(sectorData8.slice(sectorOffset, sectorOffset + 16), byte =>
-          (byte & 0xff).toString(16).padStart(2, '0')).join(' ')
-      });
-      debugSectorLogCount++;
-
-      if (lba === 22 && (mode & 0x30) === 0) {
-        const entries = [];
-        for (let offset = 24; offset < 24 + 2048;) {
-          const length = sectorData8[sectorOffset + offset] & 0xff;
-          if (!length) { break; }
-          const nameLength = sectorData8[sectorOffset + offset + 32] & 0xff;
-          const name = Array.from(sectorData8.slice(
-            sectorOffset + offset + 33,
-            sectorOffset + offset + 33 + nameLength
-          ), byte => String.fromCharCode(byte & 0xff)).join('');
-          entries.push(name);
-          offset += length;
-        }
-        cdLog('root directory entries', entries);
-      }
-    }
-
+  // the part of the sector the mode gives to the CPU
+  const selectSectorData = () => {
     let sectorSize = 0;
     switch (mode & 0x30) {
       case 0x00: sectorIndex = 24;
@@ -970,68 +976,67 @@ mdlr('enge:psx:cdr', ({ include }) => {
         break;
     }
     sectorEnd = sectorIndex + sectorSize;
+  };
+
+  // Whether the filter of Setfilter keeps the sector out; the subheader bytes are unsigned (sectorData8 is signed)
+  const isFilteredOut = () => (mode & 0x08) !== 0 &&
+    ((sectorData8[sectorOffset + 0x10] & 0xff) !== (filterFile & 0xff) ||
+      (sectorData8[sectorOffset + 0x11] & 0xff) !== (filterChan & 0xff));
+
+  const isRealTimeAudio = () => sectorData8[sectorOffset + 0x0f] === 2 &&
+    (sectorData8[sectorOffset + 0x12] & 0x44) === 0x44;
+
+  // decodes the sector's ADPCM samples, and brings them to 44100 Hz
+  const decodeAudioSector = () => {
+    const nfo = sectorData8[sectorOffset + 0x13];
+    const sr = ((nfo >>> 2) & 1) ? 18900 : 37800;
+    // todo: implement next two
+    // switch ((nfo >>> 4) & 3) {
+    //   case 0: bs = '4bit'; break;
+    //   case 1: bs = '8bit'; break;
+    // }
+    // switch ((nfo >>> 6) & 1) {
+    //   case 0: em = 'normal'; break;
+    //   case 1: em = 'emphasis'; break;
+    // }
+    pcmidx = 0;
+    xa.fill(0);
+    pcm.fill(0);
+
+    let ix = 0;
+    if ((nfo & 3) === 0) { ix = decodeMono(); }
+    if ((nfo & 3) === 1) { ix = decodeStereo(); }
+
+    let samples = (44100 * ix) / sr;
+    let i = 0;
+    let upscaleFreq = 0;
+    ix = -1;
+
+    for (let s = 0; s < samples; s += 2) {
+      pcm[++ix] = xa[i + 0];
+      pcm[++ix] = xa[i + 1];
+      upscaleFreq += sr;
+      if (upscaleFreq >= 44100) {
+        upscaleFreq -= 44100;
+        i += 2;
+      }
+    }
+    pcmmax = ix;
+  };
+
+  const readSector = (readLoc) => {
+    const lba = readLoc - 150;
+    selectTrack(readLoc);
+    const loaded = loadSector(lba, readLoc);
+    if (loaded !== READ_DATA) { return loaded; }
+    headerRead = true;
+    if (cdDebug) { logSector(lba, readLoc); }
+    selectSectorData();
 
     // Real-time audio sectors go to the ADPCM decoder and are never delivered to the CPU.
-    if (mode & 0x40) {
-      let sectorMode = sectorData8[sectorOffset + 0x0f];
-      if (sectorMode !== 2) { return READ_DATA; }
-
-      let sub = sectorData8[sectorOffset + 0x12];
-      if ((sub & 0x44) !== 0x44) { return READ_DATA; }
-
-      // the subheader bytes are unsigned (sectorData8 is signed)
-      if (mode & 0x08) {
-        let file = sectorData8[sectorOffset + 0x10] & 0xff;
-        if (file !== (filterFile & 0xff)) { return READ_AUDIO; }
-
-        let chan = sectorData8[sectorOffset + 0x11] & 0xff;
-        if (chan !== (filterChan & 0xff)) { return READ_AUDIO; }
-      }
-
-      let nfo = sectorData8[sectorOffset + 0x13];
-
-      let ms, sr;
-      switch ((nfo >>> 0) & 3) {
-        case 0: ms = decodeMono; break;
-        case 1: ms = decodeStereo; break;
-      }
-      switch ((nfo >>> 2) & 1) {
-        case 0: sr = 37800; break;
-        case 1: sr = 18900; break;
-      }
-      // todo: implement next two
-      // switch ((nfo >>> 4) & 3) {
-      //   case 0: bs = '4bit'; break;
-      //   case 1: bs = '8bit'; break;
-      // }
-      // switch ((nfo >>> 6) & 1) {
-      //   case 0: em = 'normal'; break;
-      //   case 1: em = 'emphasis'; break;
-      // }
-      pcmidx = 0;
-      xa.fill(0);
-      pcm.fill(0);
-
-      let ix = ms?.call() || 0;
-
-      let samples = (44100 * ix) / sr;
-      let i = 0;
-      let upscaleFreq = 0;
-      ix = -1;
-
-      for (let s = 0; s < samples; s += 2) {
-        pcm[++ix] = xa[i + 0];
-        pcm[++ix] = xa[i + 1];
-        upscaleFreq += sr;
-        if (upscaleFreq >= 44100) {
-          upscaleFreq -= 44100;
-          i += 2;
-        }
-      }
-      pcmmax = ix;
-      return READ_AUDIO;
-    }
-    return READ_DATA;
+    if (!(mode & 0x40) || !isRealTimeAudio()) { return READ_DATA; }
+    if (!isFilteredOut()) { decodeAudioSector(); }
+    return READ_AUDIO;
   };
 
   const decodeMono = () => {
@@ -1043,15 +1048,15 @@ mdlr('enge:psx:cdr', ({ include }) => {
         const shiftFilter = sectorData8[decodeOffset + 4 + su];
         const shift = (shiftFilter & 0x0f) >>> 0;
         const filter = (shiftFilter & 0xf0) >>> 3;
-        const k0 = xa2flt[filter + 0];
-        const k1 = xa2flt[filter + 1];
+        const k0 = machine.xa2flt[filter + 0];
+        const k1 = machine.xa2flt[filter + 1];
 
         for (let sd = 0; sd < 28; ++sd) {
           const offset = (decodeOffset + 16 + (sd * 4) + (su / 2)) >>> 0;
           const data = sectorData8[offset] & 0xff;
           const index = (shift * 256 + data) * 2;
 
-          let s = (sl[1] * k0) + (sl[0] * k1) + xa2pcm[index + (su & 1)];
+          let s = (sl[1] * k0) + (sl[0] * k1) + machine.xa2pcm[index + (su & 1)];
           sl[0] = sl[1];
           sl[1] = s;
 
@@ -1075,15 +1080,15 @@ mdlr('enge:psx:cdr', ({ include }) => {
           const shiftFilter = sectorData8[decodeOffset + 4 + su];
           const shift = (shiftFilter & 0x0f) >>> 0;
           const filter = (shiftFilter & 0xf0) >>> 3;
-          const k0 = xa2flt[filter + 0];
-          const k1 = xa2flt[filter + 1];
+          const k0 = machine.xa2flt[filter + 0];
+          const k1 = machine.xa2flt[filter + 1];
 
           for (let sd = 0; sd < 28; ++sd) {
             const offset = (decodeOffset + 16 + (sd * 4) + (su / 2)) >>> 0;
             const data = sectorData8[offset] & 0xff;
             const index = (shift * 256 + data) * 2;
 
-            let s = (sl[1] * k0) + (sl[0] * k1) + xa2pcm[index + 0];
+            let s = (sl[1] * k0) + (sl[0] * k1) + machine.xa2pcm[index + 0];
             sl[0] = sl[1];
             sl[1] = s;
 
@@ -1094,15 +1099,15 @@ mdlr('enge:psx:cdr', ({ include }) => {
           const shiftFilter = sectorData8[decodeOffset + 5 + su];
           const shift = (shiftFilter & 0x0f) >>> 0;
           const filter = (shiftFilter & 0xf0) >>> 3;
-          const k0 = xa2flt[filter + 0];
-          const k1 = xa2flt[filter + 1];
+          const k0 = machine.xa2flt[filter + 0];
+          const k1 = machine.xa2flt[filter + 1];
 
           for (let sd = 0; sd < 28; ++sd) {
             const offset = (decodeOffset + 16 + (sd * 4) + (su / 2)) >>> 0;
             const data = sectorData8[offset] & 0xff;
             const index = (shift * 256 + data) * 2;
 
-            let s = (sr[1] * k0) + (sr[0] * k1) + xa2pcm[index + 1];
+            let s = (sr[1] * k0) + (sr[0] * k1) + machine.xa2pcm[index + 1];
             sr[0] = sr[1];
             sr[1] = s;
 
@@ -1353,7 +1358,7 @@ mdlr('enge:psx:cdr', ({ include }) => {
           debugDmaLogCount++;
         }
 
-        clearCodeCache(addr, transferBytes);
+        machine.clearCodeCache(addr, transferBytes);
 
         for (let i = 0; i < transferBytes; i += 2) {
           let word;
@@ -1522,7 +1527,7 @@ mdlr('enge:psx:cdr', ({ include }) => {
       },
 
       setCdImageURL: async (url) => {
-        return cdr.setCdImageURLs([url]);
+        return machine.cdr.setCdImageURLs([url]);
       },
 
       setCdImageURLs: async (urls) => {

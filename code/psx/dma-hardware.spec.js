@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:dma-hardware', ({ include, test }) => {
 
-  const { describe, it, expect, beforeEach, after } = test;
+  const { describe, it, expect, beforeEach } = test;
 
   // Ported from the nugget DMA tests (https://github.com/pcsx-redux/nugget,
   // tests/dma, MIT), which check the DMA controller on real hardware: GPU
@@ -21,7 +21,6 @@ mdlr('[test]enge:psx:dma-hardware', ({ include, test }) => {
 
   let m;
   beforeEach(async () => { m = createMachine(); });
-  after(async () => { m?.dispose(); });
 
   const r32 = addr => m.read32(addr) >>> 0;
   /**

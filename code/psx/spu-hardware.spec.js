@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:spu-hardware', ({ include, test }) => {
 
-  const { describe, it, xit, expect, before, after } = test;
+  const { describe, it, xit, expect, before } = test;
 
   // Ported from the nugget SPU tests (https://github.com/pcsx-redux/nugget,
   // tests/spu, MIT), verified on real hardware. Captures are compared with
@@ -26,7 +26,6 @@ mdlr('[test]enge:psx:spu-hardware', ({ include, test }) => {
   const hex = (v, n = 4) => '0x' + (v >>> 0).toString(16).padStart(n, '0');
 
   let m, hw, s;
-  after(async () => { m?.dispose(); });
 
   // One machine for the suite, as the nugget suite runs in one boot.
   before(async () => {

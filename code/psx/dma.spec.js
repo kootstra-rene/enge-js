@@ -1,16 +1,11 @@
 mdlr('[test]enge:psx:dma', ({ include, test }) => {
 
-  const { describe, it, expect, beforeEach, before, after } = test;
-
-  const { stubWindow } = include('enge:psx:test-window');
-  let restoreWindow;
+  const { describe, it, expect, beforeEach } = test;
+  const { schedulerOf, cpuOf, rendererOf } = include('enge:psx:test-parts');
 
   // Ported from ps1-tests dma/otc-test (https://github.com/JaCzekanski/ps1-tests,
   // MIT). Only the 13 cases listed as passing in its psx.log, captured on real
   // hardware, are included.
-
-  const globalNames = ['psx', 'cpu', 'gpu', 'ram', 'renderer', 'abort', 'hex', 'clearCodeCache'];
-  const savedGlobals = {};
 
   const DPCR = 0x10f0;
   const MADR = 0x10e0;
@@ -22,7 +17,7 @@ mdlr('[test]enge:psx:dma', ({ include, test }) => {
 
   const createScheduler = () => {
     const events = [];
-    const psx = {
+    const psx = schedulerOf({
       clock: 0,
       addEvent: (clocks, cb) => {
         const event = { active: false, clock: psx.clock + clocks, start: psx.clock, cb };
@@ -42,11 +37,11 @@ mdlr('[test]enge:psx:dma', ({ include, test }) => {
           next.cb(next, psx.clock);
         }
       },
-    };
+    });
     return psx;
   };
 
-  let dma;
+  let psx, cpu, ram, dma;
 
   const BASE = 0x1000;
   const fill = () => [0x11111111, 0x22222222, 0x33333333, 0x44444444].forEach((v, i) => ram.setUint32(BASE + 4 * i, v, true));
@@ -62,29 +57,15 @@ mdlr('[test]enge:psx:dma', ({ include, test }) => {
     psx.settle();
   };
 
-  before(async () => {
-    for (const name of globalNames) { savedGlobals[name] = globalThis[name]; }
-    restoreWindow = stubWindow({ location: { search: '' } });
-    globalThis.clearCodeCache = () => {};
-    globalThis.abort = message => { throw new Error(`abort: ${message}`); };
-    globalThis.hex = (value, length) => (value >>> 0).toString(16).padStart(length || 8, '0');
-    globalThis.renderer = new Proxy({}, { get: () => () => {} });
-  });
-
-  after(async () => {
-    restoreWindow();
-    for (const name of globalNames) {
-      if (savedGlobals[name] === undefined) { delete globalThis[name]; }
-      else { globalThis[name] = savedGlobals[name]; }
-    }
-  });
-
   beforeEach(async () => {
-    globalThis.psx = createScheduler();
-    globalThis.cpu = { istat: 0, raiseIrq(mask) { this.istat |= mask; } };
-    globalThis.ram = new DataView(new ArrayBuffer(2 * 1024 * 1024));
-    ({ gpu: globalThis.gpu } = include('enge:psx:gpu'));
-    ({ dma } = include('enge:psx:dma'));
+    const { machine } = include('enge:psx:state');
+    const shared = { 'enge:psx:state': { machine } };
+    psx = machine.psx = createScheduler();
+    cpu = machine.cpu = cpuOf();
+    ram = machine.ram;
+    machine.renderer = rendererOf();
+    ({ gpu: machine.gpu } = include('enge:psx:gpu', shared));
+    ({ dma } = include('enge:psx:dma', shared));
     dma.wr32(DPCR, 0x08000000); // only the OTC master enable, as in the test
     fill();
   });

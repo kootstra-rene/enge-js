@@ -1,6 +1,8 @@
 mdlr('enge:psx:cpu', ({ include }) => {
 
-  include('[decl]enge:psx');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { psx, map } = machine;
 
   const cop = new Int32Array(32);
   const gpr = new Int32Array(32);
@@ -95,7 +97,7 @@ mdlr('enge:psx:cpu', ({ include }) => {
     // result; the recompiler commits it through the load-delay slot. `value`
     // is the in-flight value when a load to the same register is pending.
     lwl: (value, addr) => {
-      const data = memRead32((addr & ~3) & 0x01ffffff);
+      const data = machine.memRead32((addr & ~3) & 0x01ffffff);
       switch (addr & 3) {
         case 0: return (value & 0x00FFFFFF) | (data << 24);
         case 1: return (value & 0x0000FFFF) | (data << 16);
@@ -105,7 +107,7 @@ mdlr('enge:psx:cpu', ({ include }) => {
     },
 
     lwr: (value, addr) => {
-      const data = memRead32((addr & ~3) & 0x01ffffff);
+      const data = machine.memRead32((addr & ~3) & 0x01ffffff);
       switch (addr & 3) {
         case 0: return (value & 0x00000000) | (data >>> 0);
         case 1: return (value & 0xFF000000) | (data >>> 8);
@@ -115,25 +117,25 @@ mdlr('enge:psx:cpu', ({ include }) => {
     },
 
     swl: (reg, addr) => {
-      let data = memRead32((addr & ~3) & 0x01ffffff) >>> 0;
+      let data = machine.memRead32((addr & ~3) & 0x01ffffff) >>> 0;
       switch (addr & 3) {
         case 0: data = (data & 0xFFFFFF00) | (gpr[reg] >>> 24); break;
         case 1: data = (data & 0xFFFF0000) | (gpr[reg] >>> 16); break;
         case 2: data = (data & 0xFF000000) | (gpr[reg] >>> 8); break;
         case 3: data = (data & 0x00000000) | (gpr[reg] >>> 0); break;
       };
-      memWrite32((addr & ~3) & 0x01ffffff, data);
+      machine.memWrite32((addr & ~3) & 0x01ffffff, data);
     },
 
     swr: (reg, addr) => {
-      let data = memRead32((addr & ~3) & 0x01ffffff) >>> 0;
+      let data = machine.memRead32((addr & ~3) & 0x01ffffff) >>> 0;
       switch (addr & 3) {
         case 0: data = (data & 0x00000000) | (gpr[reg] << 0); break;
         case 1: data = (data & 0x000000FF) | (gpr[reg] << 8); break;
         case 2: data = (data & 0x0000FFFF) | (gpr[reg] << 16); break;
         case 3: data = (data & 0x00FFFFFF) | (gpr[reg] << 24); break;
       };
-      memWrite32((addr & ~3) & 0x01ffffff, data);
+      machine.memWrite32((addr & ~3) & 0x01ffffff, data);
     },
 
 
@@ -245,7 +247,7 @@ mdlr('enge:psx:cpu', ({ include }) => {
     cpu.sr = (cpu.sr & ~0x3F) | ((cpu.sr << 2) & 0x3F);
     cpu.cause = (cpu.cause & ~0x7C) | id;
     cpu.epc = pc;
-    return vector;
+    return machine.vector;
   }
 
   // A load deferred across a block boundary (branch-delay-slot load, carried in
@@ -265,8 +267,8 @@ mdlr('enge:psx:cpu', ({ include }) => {
   const executeInterruptedGteCommand = (pc) => {
     const opcode = map[pc >>> 2];
     if ((opcode >>> 25) === 0x25) {
-      psx.clock += gte.cycles(opcode & 0x1ffffff);
-      gte.command(opcode & 0x1ffffff);
+      psx.clock += machine.gte.cycles(opcode & 0x1ffffff);
+      machine.gte.command(opcode & 0x1ffffff);
     }
   };
 

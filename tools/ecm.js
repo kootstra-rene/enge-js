@@ -62,51 +62,42 @@ mdlr('enge:tools:ecm', ({ include }) => {
         && data[offset + 3] === ((edc >>> 24) & 0xFF);
   }
 
+  function isFilledWith(data, start, end, value) {
+    for (let i = start; i < end; i++) {
+      if (data[i] !== value) { return false; }
+    }
+    return true;
+  }
+
+  // the sync, the mode and the reserved bytes of a mode 1 sector
+  function isMode1Sector(data, s) {
+    return data[s + 0x00] === 0x00 && data[s + 0x0B] === 0x00 && data[s + 0x0F] === 0x01
+        && isFilledWith(data, s + 0x01, s + 0x0B, 0xFF)
+        && isFilledWith(data, s + 0x814, s + 0x81C, 0x00);
+  }
+
+  // the subheader of a mode 2 sector is there twice
+  function hasRedundantFlags(data, s) {
+    return data[s + 0x0] === data[s + 0x4] && data[s + 0x1] === data[s + 0x5]
+        && data[s + 0x2] === data[s + 0x6] && data[s + 0x3] === data[s + 0x7];
+  }
+
   // sector types:
   // 00 - literal bytes
   // 01 - 2352 mode 1         predict sync, mode, reserved, edc, ecc
   // 02 - 2336 mode 2 form 1  predict redundant flags, edc, ecc
   // 03 - 2336 mode 2 form 2  predict redundant flags, edc
   function checkType(data, s, canBeType1) {
-    let canBeType2 = true;
-    let canBeType3 = true;
-    // Check for mode 1
-    if (canBeType1) {
-      if (data[s + 0x00] !== 0x00 || data[s + 0x0B] !== 0x00 || data[s + 0x0F] !== 0x01) {
-        canBeType1 = false;
-      }
-      for (let i = 0x01; canBeType1 && i <= 0x0A; i++) {
-        if (data[s + i] !== 0xFF) { canBeType1 = false; }
-      }
-      for (let i = 0x814; canBeType1 && i <= 0x81B; i++) {
-        if (data[s + i] !== 0x00) { canBeType1 = false; }
-      }
-    }
-    // Check for mode 2
-    if (
-      data[s + 0x0] !== data[s + 0x4] ||
-      data[s + 0x1] !== data[s + 0x5] ||
-      data[s + 0x2] !== data[s + 0x6] ||
-      data[s + 0x3] !== data[s + 0x7]
-    ) {
-      canBeType2 = false;
-      canBeType3 = false;
-      if (!canBeType1) { return 0; }
-    }
-    // Check EDC
-    let edc = edcComputeBlock(0, data, s, 0x808);
-    if (canBeType2 && !edcMatches(data, s + 0x808, edc)) { canBeType2 = false; }
-    edc = edcComputeBlock(edc, data, s + 0x808, 8);
-    if (canBeType1 && !edcMatches(data, s + 0x810, edc)) { canBeType1 = false; }
-    edc = edcComputeBlock(edc, data, s + 0x810, 0x10C);
-    if (canBeType3 && !edcMatches(data, s + 0x91C, edc)) { canBeType3 = false; }
-    // Check ECC
-    if (canBeType1 && !eccCheck(data, s, false, s + 0x81C)) { canBeType1 = false; }
-    if (canBeType2 && !eccCheck(data, s - 0x10, true, s + 0x80C)) { canBeType2 = false; }
-    if (canBeType1) { return 1; }
-    if (canBeType2) { return 2; }
-    if (canBeType3) { return 3; }
-    return 0;
+    const mode1 = canBeType1 && isMode1Sector(data, s);
+    const mode2 = hasRedundantFlags(data, s);
+    if (!mode1 && !mode2) { return 0; }
+
+    const edc1 = edcComputeBlock(0, data, s, 0x808);
+    const edc2 = edcComputeBlock(edc1, data, s + 0x808, 8);
+    if (mode1 && edcMatches(data, s + 0x810, edc2) && eccCheck(data, s, false, s + 0x81C)) { return 1; }
+    if (!mode2) { return 0; }
+    if (edcMatches(data, s + 0x808, edc1) && eccCheck(data, s - 0x10, true, s + 0x80C)) { return 2; }
+    return edcMatches(data, s + 0x91C, edcComputeBlock(edc2, data, s + 0x810, 0x10C)) ? 3 : 0;
   }
 
   // Growable output buffer

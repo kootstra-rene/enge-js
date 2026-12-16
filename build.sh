@@ -23,9 +23,9 @@ build_bundle() {
   rm -rf "$temp_dir"
 }
 
-build_bundle 'unit/enge:psx:webgl2' docs/index-webgl2.js
-build_bundle 'unit/enge:psx:webgl' docs/index.js
+build_bundle 'unit/enge:page:webgl2' docs/index-webgl2.js
+build_bundle 'unit/enge:page:webgl' docs/index.js
 
-build_bundle 'unit/enge:psx:webgpu' docs/index-webgpu.js
+build_bundle 'unit/enge:page:webgpu' docs/index-webgpu.js
 
 build_bundle 'web/enge:webgl2-app' docs/enge-webgl2-app.js

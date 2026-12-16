@@ -1,6 +1,8 @@
 mdlr('enge:psx:rtc', ({ include }) => {
 
-  include('[decl]enge:psx');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { PSX_SPEED, psx, cpu, gpu } = machine;
 
   const r11x0 = new Float64Array(3); // counter value at last[n]
   const r11x4 = new Uint32Array(3);  // mode

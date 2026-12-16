@@ -1,19 +1,14 @@
 mdlr('[test]enge:psx:cdr', ({ include, test }) => {
 
-  const { describe, it, expect, beforeEach, before, after } = test;
+  const { describe, it, expect, beforeEach } = test;
+  const { schedulerOf } = include('enge:psx:test-parts');
 
   const PSX_SPEED = 44100 * 768;
   const SECTOR_SIZE = 2352;
 
-  // cdr.js uses the emulator globals; provide minimal stand-ins.
-  const globalNames = ['psx', 'cpu', 'PSX_SPEED', 'abort', 'hex', 'clearCodeCache', 'xa2flt', 'xa2pcm'];
-  const savedGlobals = {};
-  const { stubWindow } = include('enge:psx:test-window');
-  let restoreWindow;
-
   const createScheduler = () => {
     const events = [];
-    const psx = {
+    const psx = schedulerOf({
       clock: 0,
       addEvent: (clocks, cb) => {
         const event = { active: true, clock: psx.clock + clocks, cb };
@@ -43,7 +38,7 @@ mdlr('[test]enge:psx:cdr', ({ include, test }) => {
         }
         psx.clock = end;
       },
-    };
+    });
     return psx;
   };
 
@@ -106,32 +101,17 @@ mdlr('[test]enge:psx:cdr', ({ include, test }) => {
     cdr.setTOC(toc(disc.length / SECTOR_SIZE));
   };
 
-  before(async () => {
-    for (const name of globalNames) { savedGlobals[name] = globalThis[name]; }
-    restoreWindow = stubWindow({ location: { search: '' }, localStorage: { getItem: () => null } });
-    globalThis.PSX_SPEED = PSX_SPEED;
-    globalThis.clearCodeCache = () => {};
-    // XA ADPCM decoder tables (enge:psx:spu); zeros will do here
-    globalThis.xa2flt = new Float32Array(16 * 2);
-    globalThis.xa2pcm = new Float32Array(16 * 256 * 2);
-    globalThis.abort = message => { throw new Error(`abort: ${message}`); };
-    globalThis.hex = (value, length) => (value >>> 0).toString(16).padStart(length || 8, '0');
-  });
-
-  after(async () => {
-    restoreWindow();
-    for (const name of globalNames) {
-      if (savedGlobals[name] === undefined) { delete globalThis[name]; }
-      else { globalThis[name] = savedGlobals[name]; }
-    }
-  });
-
   beforeEach(async () => {
-    psx = globalThis.psx = createScheduler();
+    const { machine } = include('enge:psx:state');
+    const shared = { 'enge:psx:state': { machine } };
+    psx = machine.psx = createScheduler();
+    // XA ADPCM decoder tables (enge:psx:spu); zeros will do here
+    machine.xa2flt = new Float32Array(16 * 2);
+    machine.xa2pcm = new Float32Array(16 * 256 * 2);
     // The real CPU module, so the CD-ROM IRQ goes through its edge-triggered line.
-    ({ cpu } = include('enge:psx:cpu'));
-    globalThis.cpu = cpu;
-    ({ cdr } = include('enge:psx:cdr'));
+    ({ cpu } = include('enge:psx:cpu', shared));
+    machine.cpu = cpu;
+    ({ cdr } = include('enge:psx:cdr', shared));
     insert(createDisc(0xA1));
   });
 

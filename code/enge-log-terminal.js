@@ -10,6 +10,8 @@ mdlr('[web]enge:log-terminal', ({ html, css, style }) => {
    * @property {string} text - time, level and what was written
    */
 
+  /** @typedef {string | number | bigint | boolean | symbol | object | null | undefined} LogValue - what can be given to the console */
+
   /** @type {LogLine[]} */
   const NO_LINES = [];
 
@@ -18,7 +20,7 @@ mdlr('[web]enge:log-terminal', ({ html, css, style }) => {
   let version = 0;
 
   /**
-   * @param {unknown} value - one argument given to the console
+   * @param {LogValue} value - one argument given to the console
    * @returns {string}
    */
   const toText = (value) => {
@@ -37,7 +39,7 @@ mdlr('[web]enge:log-terminal', ({ html, css, style }) => {
 
   /**
    * @param {string} level - console method name: log, info, warn, error or debug
-   * @param {unknown[]} args - what was given to the console
+   * @param {LogValue[]} args - what was given to the console
    */
   const addLine = (level, args) => {
     const time = (performance.now() / 1000).toFixed(3).padStart(9);

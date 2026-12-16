@@ -1,5 +1,9 @@
 mdlr('enge:psx:gte', ({ include }) => {
 
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { hex } = include('enge:hex');
+
   /** @typedef {number | number[]} UnitValue - an output unit's value: a register, or [SX, SY, fraction] of an SXY */
 
   let lm;
@@ -553,7 +557,7 @@ mdlr('enge:psx:gte', ({ include }) => {
           regs[regId] |= 0x80000000;
         }
         break;
-      default: abort(hex(regId, 2));
+      default: machine.abort(hex(regId, 2));
     }
   };
 

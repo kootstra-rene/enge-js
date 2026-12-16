@@ -1,6 +1,12 @@
 mdlr('enge:psx:index', ({ include }) => {
 
-  include('[decl]enge:psx');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { params, psx, cpu, cdr, gpu, spu, joy, stall, map, ram, rom, renderer, settings, context, PSX_SPEED, getCacheEntry, clearCodeCache } = machine;
+
+  const { readStorageStream, writeStorageStream } = include('enge:utils');
+  const { parseCatalog } = include('enge:catalog-csv');
+  const { handleGamePads } = include('enge:psx:gamepad', { 'enge:psx:state': { machine } });
 
   /**
    * @typedef {object} TypedSnapshot - a typed array in a save state
@@ -14,11 +20,8 @@ mdlr('enge:psx:index', ({ include }) => {
 
   let running = false;
   let canvas = undefined;
-  const cpuDebug = new URLSearchParams(window.location.search).has('debug-cd') ||
-    new URLSearchParams(window.location.search).has('debug-game');
+  const cpuDebug = params.has('debug-cd') || params.has('debug-game');
   let lastCpuDebugTime = 0;
-
-  const PSX_SPEED = 44100 * 768; // 33868800 cyles
 
   /** @param {...string} args - parts of the message */
   const abort = (...args) => {
@@ -42,13 +45,6 @@ mdlr('enge:psx:index', ({ include }) => {
       spu.silence();
     }
   });
-
-  const context = {
-    timeStamp: 0,
-    realtime: 0,
-    emutime: 0,
-    counter: 0
-  };
 
   // function isTouchEnabled() {
   //   return ('ontouchstart' in window) ||
@@ -142,7 +138,7 @@ mdlr('enge:psx:index', ({ include }) => {
       }
     }
     context.realtime = context.emutime = psx.clock / (PSX_SPEED / 1000);
-    vector = getCacheEntry(0x80);
+    machine.vector = getCacheEntry(0x80);
     cpu.pc = entry.pc;
   }
 
@@ -330,9 +326,7 @@ mdlr('enge:psx:index', ({ include }) => {
   const stateBuild = 'enge-save-state-v3-renderer-v1';
   const stateStartupDelay = 15000;
   /** @type {string} */
-  const emulatorVariant = window.renderer?.variant ?? ([...document.scripts].some(script => script.src.includes('index-webgpu'))
-    ? 'webgpu'
-    : [...document.scripts].some(script => script.src.includes('index-webgl2')) ? 'webgl2' : 'webgl');
+  const emulatorVariant = renderer.variant;
   let loadedBiosId = 'unloaded';
   let loadedGameId = 'unloaded';
   let biosBooted = false;
@@ -604,15 +598,144 @@ mdlr('enge:psx:index', ({ include }) => {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
 
+  const sectorLength = 2352;
+
+  const isDataSector = (view, startLoc) => {
+    let mask1 = view.getInt32(startLoc * sectorLength + 0, true) >>> 0;
+    let mask2 = view.getInt32(startLoc * sectorLength + 4, true) >>> 0;
+    let mask3 = view.getInt32(startLoc * sectorLength + 8, true) >>> 0;
+    return (mask1 === 0xffffff00 && mask2 === 0xffffffff && mask3 === 0x00ffffff) || (!mask1 && !mask2 && !mask3);
+  };
+
+  const isEmptySector = (view, startLoc) => {
+    let mask = 0;
+    for (let i = 0; i < sectorLength; i += 4) {
+      mask |= view.getInt32(startLoc * sectorLength + i, true);
+    }
+    return (mask >>> 0) === (0x00000000 >>> 0);
+  }
+
+  /**
+   * The tracks of a disc image, from what its sectors look like: an attempt to not need a .cue file.
+   * @param {DataView} view - the image
+   * @returns {object[]}
+   */
+  const tracksOf = (view) => {
+    let lastLoc = (view.byteLength / 4) / (2352 / 4);
+    let tracks = [];
+
+    tracks.push({ id: 0, begin: 0, end: lastLoc });
+    let begin, end, lead;
+
+    let i = 0;
+    begin = i;
+    while ((i < lastLoc) && isDataSector(view, i)) { ++i; }
+    end = i;
+    while ((i < lastLoc) && isEmptySector(view, i)) { ++i; }
+    tracks.push({ id: 1, begin, end, data: true });
+
+    let id = 2;
+    if (i < lastLoc) {
+      begin = i;
+      while (i < lastLoc) {
+        while ((i < lastLoc) && !isEmptySector(view, i)) { ++i; }
+        end = i;
+        while ((i < lastLoc) && isEmptySector(view, i)) { ++i; }
+        lead = i;
+        if ((lead - end) < 75) { continue; }
+        tracks.push({ id, begin, end, audio: true });
+        begin = i;
+        id++;
+      }
+      if (begin < lastLoc) {
+        end = lead = lastLoc
+        tracks.push({ id, begin, end, audio: true });
+      }
+    }
+    return tracks;
+  };
+
+  // Memory cards are imported from the menu, where you choose the card. Anything
+  // not recognised by loadFileData is treated as a disc image, so it stops one. A blank card
+  // has no header, which is why the file name counts too.
+  const isMemoryCard = (arrayBuffer, sourceId) => /\.(mcr|mc)$/i.test(sourceId) ||
+    (arrayBuffer.byteLength >= 4 && new DataView(arrayBuffer).getUint32(0, true) === 0x0000434d);
+
+  /** @param {DataView} view - a PS-X EXE */
+  const loadExecutable = (view) => {
+    // The BIOS boot is deferred until a game is loaded, but an executable
+    // needs an initialised kernel (syscall vectors, exception handler).
+    if (!biosBooted && loadedBiosId !== 'unloaded') {
+      bios();
+      biosBooted = true;
+      cpu.clearLoadDelay();
+    }
+    cpu.pc = view.getInt32(0x10, true);
+    cpu.gpr[28] = view.getInt32(0x14, true);
+    cpu.gpr[29] = view.getInt32(0x30, true) || 0x801ffff0;
+    cpu.gpr[30] = view.getInt32(0x30, true) || 0x801ffff0;
+    cpu.gpr[31] = cpu.pc;
+
+    let textSegmentOffset = view.getInt32(0x18, true);
+    let fileContentLength = view.getInt32(0x1C, true);
+    for (let i = 0; i < fileContentLength; ++i) {
+      if (0x800 + i >= view.byteLength) { continue; }
+      ram.setInt8(textSegmentOffset++ & 0x001fffff, view.getInt8(0x800 + i, true), true);
+    }
+
+    clearCodeCache(view.getInt32(0x18, true), view.byteLength);
+    running = true;
+  };
+
+  /** @param {ArrayBuffer} arrayBuffer - the BIOS's 512 KB */
+  const loadBios = (arrayBuffer) => {
+    const view = new DataView(arrayBuffer);
+    biosBooted = false;
+    loadedBiosId = bufferIdentity(arrayBuffer);
+    writeStorageStream('bios', arrayBuffer);
+    clearCodeCache(0x01c00000, 0x00080000);
+    for (let i = 0; i < 0x00080000; i += 4) {
+      const data = view.getInt32(i, true);
+      rom.setInt32(i, data, true);
+    }
+    // Sony BIOS traditionally starts as soon as it is loaded. OpenBIOS
+    // needs the disc present before starting, so defer only that BIOS.
+    const biosText = new TextDecoder().decode(new Uint8Array(arrayBuffer));
+    const isOpenBios = /openbios|pcsx-redux/i.test(biosText);
+    if (isOpenBios) {
+      bootBiosIfReady();
+    }
+    else {
+      bios();
+      biosBooted = true;
+      running = true;
+    }
+    let header = document.querySelector('span.nobios');
+    if (header) {
+      header.classList.remove('nobios');
+    }
+  };
+
+  /**
+   * @param {DataView} view - the disc image
+   * @param {string} sourceId - its file name or URL
+   */
+  const loadDiscImage = (view, sourceId) => {
+    cdr.setCdImage(view);
+    cdr.setTOC(tracksOf(view));
+    loadedGameId = sourceId ? `local:${sourceId}:${view.byteLength}` : `local-image:${view.byteLength}`;
+
+    bootBiosIfReady();
+    running = true;
+    scheduleStateReady();
+  };
+
   /**
    * @param {ArrayBuffer} arrayBuffer - a BIOS, executable or disc image
    * @param {string} [sourceId] - its file name or URL
    */
   const loadFileData = (arrayBuffer, sourceId = '') => {
-    // Memory cards are imported from the menu, where you choose the card. Anything
-    // not recognised below is treated as a disc image, so stop one here. A blank card
-    // has no header, which is why the file name counts too.
-    if (/\.(mcr|mc)$/i.test(sourceId) || (arrayBuffer.byteLength >= 4 && new DataView(arrayBuffer).getUint32(0, true) === 0x0000434d)) {
+    if (isMemoryCard(arrayBuffer, sourceId)) {
       alert('To load a memory card, use Upload Memory Card in the menu.');
       return;
     }
@@ -623,116 +746,9 @@ mdlr('enge:psx:index', ({ include }) => {
     cpu.clearLoadDelay();
     const view = new DataView(arrayBuffer);
 
-    if (view.getUint16(0, true) === 0x5350) { // PS
-      // The BIOS boot is deferred until a game is loaded, but an executable
-      // needs an initialised kernel (syscall vectors, exception handler).
-      if (!biosBooted && loadedBiosId !== 'unloaded') {
-        bios();
-        biosBooted = true;
-        cpu.clearLoadDelay();
-      }
-      cpu.pc = view.getInt32(0x10, true);
-      cpu.gpr[28] = view.getInt32(0x14, true);
-      cpu.gpr[29] = view.getInt32(0x30, true) || 0x801ffff0;
-      cpu.gpr[30] = view.getInt32(0x30, true) || 0x801ffff0;
-      cpu.gpr[31] = cpu.pc;
-
-      var textSegmentOffset = view.getInt32(0x18, true);
-      var fileContentLength = view.getInt32(0x1C, true);
-      for (var i = 0; i < fileContentLength; ++i) {
-        if (0x800 + i >= arrayBuffer.byteLength) { continue; }
-        ram.setInt8(textSegmentOffset++ & 0x001fffff, view.getInt8(0x800 + i, true), true);
-      }
-
-      clearCodeCache(view.getInt32(0x18, true), arrayBuffer.byteLength);
-      running = true;
-    }
-    else if (arrayBuffer.byteLength === 524288) {
-      biosBooted = false;
-      loadedBiosId = bufferIdentity(arrayBuffer);
-      writeStorageStream('bios', arrayBuffer);
-      clearCodeCache(0x01c00000, 0x00080000);
-      for (var i = 0; i < 0x00080000; i += 4) {
-        const data = view.getInt32(i, true);
-        rom.setInt32(i, data, true);
-      }
-      // Sony BIOS traditionally starts as soon as it is loaded. OpenBIOS
-      // needs the disc present before starting, so defer only that BIOS.
-      const biosText = new TextDecoder().decode(new Uint8Array(arrayBuffer));
-      const isOpenBios = /openbios|pcsx-redux/i.test(biosText);
-      if (isOpenBios) {
-        bootBiosIfReady();
-      }
-      else {
-        bios();
-        biosBooted = true;
-        running = true;
-      }
-      let header = document.querySelector('span.nobios');
-      if (header) {
-        header.classList.remove('nobios');
-      }
-    }
-    else if (true || view.getUint32(0, true) === (0xffffff00 >>> 0)) { // ISO
-      // auto build TOC (attempt to not need .cue files)
-      let lastLoc = (arrayBuffer.byteLength / 4) / (2352 / 4);
-      let tracks = [];
-
-      tracks.push({ id: 0, begin: 0, end: lastLoc });
-      const sectorLength = 2352;
-      const isDataSector = (startLoc) => {
-        let mask1 = view.getInt32(startLoc * sectorLength + 0, true) >>> 0;
-        let mask2 = view.getInt32(startLoc * sectorLength + 4, true) >>> 0;
-        let mask3 = view.getInt32(startLoc * sectorLength + 8, true) >>> 0;
-        return (mask1 === 0xffffff00 && mask2 === 0xffffffff && mask3 === 0x00ffffff) || (!mask1 && !mask2 && !mask3);
-      }
-
-      const isEmptySector = (startLoc) => {
-        let mask = 0;
-        for (let i = 0; i < sectorLength; i += 4) {
-          mask |= view.getInt32(startLoc * sectorLength + i, true);
-        }
-        return (mask >>> 0) === (0x00000000 >>> 0);
-      }
-
-      let begin, end, lead;
-
-      let i = 0;
-      begin = i;
-      while ((i < lastLoc) && isDataSector(i)) { ++i; }
-      end = i;
-      while ((i < lastLoc) && isEmptySector(i)) { ++i; }
-      tracks.push({ id: 1, begin, end, data: true });
-
-      let id = 2;
-      if (i < lastLoc) {
-        begin = i;
-        while (i < lastLoc) {
-          while ((i < lastLoc) && !isEmptySector(i)) { ++i; }
-          end = i;
-          while ((i < lastLoc) && isEmptySector(i)) { ++i; }
-          lead = i;
-          if ((lead - end) < 75) { continue; }
-          tracks.push({ id, begin, end, audio: true });
-          begin = i;
-          id++;
-        }
-        if (begin < lastLoc) {
-          end = lead = lastLoc
-          tracks.push({ id, begin, end, audio: true });
-        }
-      }
-      cdr.setCdImage(view);
-      cdr.setTOC(tracks);
-      loadedGameId = sourceId ? `local:${sourceId}:${arrayBuffer.byteLength}` : `local-image:${arrayBuffer.byteLength}`;
-
-      bootBiosIfReady();
-      running = true;
-      scheduleStateReady();
-    }
-    else {
-      abort();
-    }
+    if (view.getUint16(0, true) === 0x5350) { loadExecutable(view); } // PS
+    else if (arrayBuffer.byteLength === 524288) { loadBios(arrayBuffer); }
+    else { loadDiscImage(view, sourceId); }
   }
 
   /** @param {DragEvent | Event} evt - a drop, or a change of the file input */
@@ -861,51 +877,6 @@ mdlr('enge:psx:index', ({ include }) => {
     const biosCsvUrl = `${serverBase}/bios.csv`;
     // node server.js writes lists with paths from the root of the server.
     const catalogUrl = url => new URL(url.replace(/^\/+/, ''), `${serverBase}/`).href;
-    const parseCsv = text => {
-      const rows = [];
-      let row = [];
-      let field = '';
-      let quoted = false;
-      for (let index = 0; index < text.length; index += 1) {
-        const character = text[index];
-        if (character === '"') {
-          if (quoted && text[index + 1] === '"') {
-            field += '"';
-            index += 1;
-          }
-          else {
-            quoted = !quoted;
-          }
-        }
-        else if (character === ',' && !quoted) {
-          row.push(field);
-          field = '';
-        }
-        else if ((character === '\n' || character === '\r') && !quoted) {
-          if (character === '\r' && text[index + 1] === '\n') { index += 1; }
-          row.push(field);
-          if (row.some(value => value.trim())) { rows.push(row); }
-          row = [];
-          field = '';
-        }
-        else {
-          field += character;
-        }
-      }
-      if (field || row.length) {
-        row.push(field);
-        if (row.some(value => value.trim())) { rows.push(row); }
-      }
-      if (!rows.length) { return []; }
-      const headers = rows.shift().map(value => value.trim().toLowerCase());
-      const nameIndex = headers.indexOf('name');
-      const urlIndex = headers.indexOf('url');
-      if (nameIndex < 0 || urlIndex < 0) { throw new Error('games.csv must have name and url columns'); }
-      return rows.map(values => ({
-        name: (values[nameIndex] || '').trim(),
-        url: (values[urlIndex] || '').trim(),
-      })).filter(game => game.name && game.url);
-    };
     const loadBiosCatalog = async () => {
       const biosList = document.getElementById('bios-list');
       const biosListStatus = document.getElementById('bios-list-status');
@@ -914,7 +885,7 @@ mdlr('enge:psx:index', ({ include }) => {
       try {
         const response = await fetch(biosCsvUrl, { cache: 'no-store' });
         if (!response.ok) { throw new Error(`${response.status} ${response.statusText}`); }
-        const bios = parseCsv(await response.text());
+        const bios = parseCatalog(await response.text());
         biosList.replaceChildren();
         for (const biosFile of bios) {
           const button = document.createElement('button');
@@ -958,7 +929,7 @@ mdlr('enge:psx:index', ({ include }) => {
       try {
         const response = await fetch(gamesCsvUrl, { cache: 'no-store' });
         if (!response.ok) { throw new Error(`${response.status} ${response.statusText}`); }
-        const games = parseCsv(await response.text());
+        const games = parseCatalog(await response.text());
         gameList.replaceChildren();
         for (const game of games) {
           const button = document.createElement('button');
@@ -1503,5 +1474,5 @@ mdlr('enge:psx:index', ({ include }) => {
 
   }
 
-  return { init, PSX_SPEED, abort, context, loadFileFromURL, loadCueFromURL, loadBiosFromURL };
+  return { init, abort };
 })

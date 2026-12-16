@@ -73,7 +73,7 @@ mdlr('enge:server:cloud', ({ include }) => {
   const exists = (file) => fs.access(file).then(() => true, () => false);
 
   /**
-   * @param {Router} router - The server's, which gets the routes
+   * @param {Routes} router - The server's, which gets the routes
    * @param {string} cloudRoot - The folder the saves are in
    */
   const addCloudRoutes = (router, cloudRoot) => {

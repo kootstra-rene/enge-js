@@ -1,5 +1,9 @@
 mdlr('enge:psx:pgxp', ({ include }) => {
 
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { psx, gte, map } = machine;
+
   // PGXP (precision geometry): carries the 1/16-pixel fraction of GTE
   // screen coordinates (SXY) from the GTE, through CPU registers and memory,
   // to the GPU, so polygons can be drawn at sub-pixel positions instead of
@@ -22,7 +26,7 @@ mdlr('enge:psx:pgxp', ({ include }) => {
   // are tracked whenever PGXP is on. ?pgxp=cpu also tracks the ALU
   // instructions games use on screen coordinates (CPU mode, see alu()).
 
-  const params = new URLSearchParams(window.location.search);
+  const params = machine.params;
   const enabled = params.has('pgxp');
   const cpuMode = enabled && params.get('pgxp') === 'cpu';
   // ?pgxp&debug-pgxp: report every emulated second how many polygon vertices
@@ -150,8 +154,9 @@ mdlr('enge:psx:pgxp', ({ include }) => {
     if (pc !== undefined) { m.pcs.set(pc, (m.pcs.get(pc) || 0) + 1); }
   };
 
+  /** @returns {string} the line it logs, empty when there was nothing to count */
   const report = () => {
-    if (!stats.vertices && !stats.direct) { return; }
+    if (!stats.vertices && !stats.direct) { return ''; }
     const pct = stats.vertices ? (100 * stats.precise / stats.vertices).toFixed(1) : '0.0';
     const parts = [...stats.misses.entries()].sort((a, b) => b[1].count - a[1].count).map(([reason, m]) => {
       const pcs = [...m.pcs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)
@@ -162,13 +167,71 @@ mdlr('enge:psx:pgxp', ({ include }) => {
       (parts.length ? ` | not precise: ${parts.join(' | ')}` : '') +
       (stats.direct ? ` | ${stats.direct} vertices in polygons written to GP0 by the CPU (never precise)` : '');
     console.log(line);
-    window.pgxpStats = line;
     resetStats();
+    return line;
   };
 
   if (debug) {
     psx.addEvent(0, self => { report(); psx.setEvent(self, 33868800); });
   }
+
+  // The fraction the result of an ALU instruction keeps, from those of its sources (fa, fb) and, where
+  // it matters which halves are used, their values (a, b).
+  const subuFrac = (fa, fb) =>
+    eitherHalf(fa, 0) & ~((fb & VX ? 0x0f | VX : 0) | (fb & VY ? 0xf0 | VY : 0));
+  /**
+   * @param {number} fa
+   * @param {number} fb
+   * @param {number} a
+   * @param {number} b
+   */
+  const lowOfOr = (fa, fb, a, b) => {
+    if ((b & 0xffff) === 0) { return lowF(fa); }
+    return (a & 0xffff) === 0 ? lowF(fb) : 0;
+  };
+  /**
+   * @param {number} fa
+   * @param {number} fb
+   * @param {number} a
+   * @param {number} b
+   */
+  const highOfOr = (fa, fb, a, b) => {
+    if ((b >>> 16) === 0) { return highF(fa); }
+    return (a >>> 16) === 0 ? highF(fb) : 0;
+  };
+  /**
+   * @param {number} fa
+   * @param {number} fb
+   * @param {number} a
+   * @param {number} b
+   */
+  const orFrac = (fa, fb, a, b) => lowOfOr(fa, fb, a, b) | highOfOr(fa, fb, a, b);
+  /**
+   * @param {number} fa
+   * @param {number} fb
+   * @param {number} a
+   * @param {number} b
+   */
+  const andFrac = (fa, fb, a, b) => {
+    if (fa && !fb) { return keepByMask(fa, b); }
+    return fb && !fa ? keepByMask(fb, a) : 0;
+  };
+  /**
+   * @param {number} f - the fraction
+   * @param {number} by - how far
+   */
+  const shiftLeftFrac = (f, by) => {
+    if (by === 0) { return f; }
+    return by === 16 ? toHigh(f) : 0;
+  };
+  /**
+   * @param {number} f - the fraction
+   * @param {number} by - how far
+   */
+  const shiftRightFrac = (f, by) => {
+    if (by === 0) { return f; }
+    return by === 16 ? toLow(f) : 0;
+  };
 
   const pgxp = {
     enabled,
@@ -193,7 +256,7 @@ mdlr('enge:psx:pgxp', ({ include }) => {
     // SWC2 rt, (addr): store a GTE register with its fraction
     swc2: (rt, addr) => {
       const value = gte.get(rt);
-      memWrite32(addr, value);
+      machine.memWrite32(addr, value);
       setMem(addr, value, isSxy(rt) ? gte.frac(rt) | VALID : 0);
       if (debug) { pgxp.noteStore(STORE_SWC2, addr, pgxp.pc); }
     },
@@ -238,18 +301,15 @@ mdlr('enge:psx:pgxp', ({ include }) => {
       let r, f;
       switch (kind) {
         case ADDU: r = (a + b) | 0; f = eitherHalf(fa, fb); break;
-        case SUBU: r = (a - b) | 0; f = eitherHalf(fa, 0) & ~((fb & VX ? 0x0f | VX : 0) | (fb & VY ? 0xf0 | VY : 0)); break;
-        case OR: r = a | b;
-          f = ((b & 0xffff) === 0 ? lowF(fa) : (a & 0xffff) === 0 ? lowF(fb) : 0) |
-            ((b >>> 16) === 0 ? highF(fa) : (a >>> 16) === 0 ? highF(fb) : 0);
-          break;
-        case AND: r = a & b; f = fa && !fb ? keepByMask(fa, b) : fb && !fa ? keepByMask(fb, a) : 0; break;
+        case SUBU: r = (a - b) | 0; f = subuFrac(fa, fb); break;
+        case OR: r = a | b; f = orFrac(fa, fb, a, b); break;
+        case AND: r = a & b; f = andFrac(fa, fb, a, b); break;
         case ADDIU: r = (a + imm) | 0; f = fa; break;
         case ORI: r = a | imm; f = highF(fa) | (imm === 0 ? lowF(fa) : 0); break;
         case ANDI: r = a & imm; f = keepByMask(fa, imm); break;
-        case SLL: r = b << imm; f = imm === 0 ? fb : imm === 16 ? toHigh(fb) : 0; break;
-        case SRL: r = (b >>> imm) | 0; f = imm === 0 ? fb : imm === 16 ? toLow(fb) : 0; break;
-        case SRA: r = b >> imm; f = imm === 0 ? fb : imm === 16 ? toLow(fb) : 0; break;
+        case SLL: r = b << imm; f = shiftLeftFrac(fb, imm); break;
+        case SRL: r = (b >>> imm) | 0; f = shiftRightFrac(fb, imm); break;
+        case SRA: r = b >> imm; f = shiftRightFrac(fb, imm); break;
         default: return;
       }
       setGpr(rd, r, f);

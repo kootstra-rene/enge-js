@@ -1,19 +1,15 @@
 mdlr('enge:psx:spu', ({ include }) => {
 
-  const reverb = include('enge:psx:spu-reverb');
-  const worklet = include('enge:psx:spu-worklet');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { psx, cpu, cdr, map16 } = machine;
+  const { hex } = include('enge:hex');
 
-  // Audio output: the SPU produces samples at 44100 Hz. They are collected in
-  // small chunks and posted to an AudioWorklet (enge:psx:spu-worklet), which
-  // queues them, resamples to the context rate when that differs, and plays
-  // them out. This replaces writing into a
-  // looping AudioBuffer after start(), which only works in Chromium (Firefox
-  // copies the buffer when the source starts).
-  const SAMPLE_RATE = 44100;
-  const CHUNK_FRAMES = 512;                           // ~11.6 ms per message
-  const MAX_PENDING_CHUNKS = (SAMPLE_RATE * 0.25 / CHUNK_FRAMES) >> 0;
-  const FALLBACK_BUFFER_FRAMES = 1024;
-  const FALLBACK_PREBUFFER_FRAMES = (SAMPLE_RATE * 0.05) >> 0;
+  const reverb = include('enge:psx:spu-reverb');
+
+  // The SPU produces samples at 44100 Hz. They go out in small chunks, to what the page plays them
+  // with (`openAudio` of the machine, see enge:psx:spu-output).
+  const CHUNK_FRAMES = 512; // ~11.6 ms
 
   const memory = new Uint8Array(512 * 1024);
   const voices = new Array(24);
@@ -21,95 +17,8 @@ mdlr('enge:psx:spu', ({ include }) => {
 
   const regs = new Map;
 
-  /**
-   * One chunk of samples on its way to the audio output.
-   * @typedef {{ left: Float32Array, right: Float32Array }} AudioChunk
-   */
-
-  let outputPort = null;
-  /** @type {AudioChunk[]} */
-  let pendingChunks = [];
-  /** @type {AudioChunk[]} */
-  let fallbackQueue = [];
-  let fallbackOffset = 0;
-  let fallbackQueuedFrames = 0;
-  let fallbackPlaying = false;
-  let fallbackFrac = 0;
-  let fallbackCurL = 0;
-  let fallbackCurR = 0;
-  let fallbackNextL = 0;
-  let fallbackNextR = 0;
-  /** @type {ScriptProcessorNode|null} */
-  let fallbackNode = null;
-
-  /** @param {AudioChunk} message */
-  const queueFallbackChunk = message => {
-    fallbackQueue.push(message);
-    fallbackQueuedFrames += message.left.length;
-    while (fallbackQueuedFrames > MAX_PENDING_CHUNKS * CHUNK_FRAMES && fallbackQueue.length > 1) {
-      const dropped = fallbackQueue.shift();
-      fallbackQueuedFrames -= dropped.left.length - fallbackOffset;
-      fallbackOffset = 0;
-    }
-  };
-
-  const pullFallbackSample = () => {
-    const chunk = fallbackQueue[0];
-    fallbackNextL = chunk.left[fallbackOffset];
-    fallbackNextR = chunk.right[fallbackOffset];
-    if (++fallbackOffset === chunk.left.length) {
-      fallbackQueue.shift();
-      fallbackOffset = 0;
-    }
-    --fallbackQueuedFrames;
-  };
-
-  const startScriptProcessor = (context, gainNode) => {
-    if (typeof context.createScriptProcessor !== 'function') {
-      throw new Error('AudioWorklet is unavailable and ScriptProcessorNode is not supported');
-    }
-    fallbackNode = context.createScriptProcessor(FALLBACK_BUFFER_FRAMES, 0, 2);
-    fallbackNode.onaudioprocess = event => {
-      const output = event.outputBuffer;
-      const outL = output.getChannelData(0);
-      const outR = output.numberOfChannels > 1 ? output.getChannelData(1) : outL;
-      const step = SAMPLE_RATE / context.sampleRate;
-      outL.fill(0);
-      if (outR !== outL) { outR.fill(0); }
-
-      if (!fallbackPlaying) {
-        if (fallbackQueuedFrames < FALLBACK_PREBUFFER_FRAMES) { return; }
-        fallbackPlaying = true;
-        fallbackFrac = 0;
-        pullFallbackSample();
-        fallbackCurL = fallbackNextL;
-        fallbackCurR = fallbackNextR;
-        pullFallbackSample();
-      }
-
-      for (let i = 0; i < outL.length; ++i) {
-        const fraction = fallbackFrac;
-        outL[i] = fallbackCurL + (fallbackNextL - fallbackCurL) * fraction;
-        outR[i] = fallbackCurR + (fallbackNextR - fallbackCurR) * fraction;
-        fallbackFrac += step;
-        while (fallbackFrac >= 1) {
-          fallbackFrac -= 1;
-          fallbackCurL = fallbackNextL;
-          fallbackCurR = fallbackNextR;
-          if (fallbackQueuedFrames === 0) {
-            fallbackPlaying = false;
-            fallbackFrac = 0;
-            fallbackCurL = fallbackCurR = fallbackNextL = fallbackNextR = 0;
-            return;
-          }
-          pullFallbackSample();
-        }
-      }
-    };
-    fallbackNode.connect(gainNode);
-    for (const message of pendingChunks) { queueFallbackChunk(message); }
-    pendingChunks = [];
-  };
+  /** @type {AudioOutput | null} */
+  let output = null;
 
   const newChunk = () => {
     left = new Float32Array(CHUNK_FRAMES);
@@ -118,78 +27,14 @@ mdlr('enge:psx:spu', ({ include }) => {
   }
 
   const flushChunk = () => {
-    const message = { left, right };
-    if (outputPort) {
-      outputPort.postMessage(message, [left.buffer, right.buffer]);
-    }
-    else if (fallbackNode) {
-      queueFallbackChunk(message);
-    }
-    else {
-      pendingChunks.push(message);
-      if (pendingChunks.length > MAX_PENDING_CHUNKS) { pendingChunks.shift(); }
-    }
+    output?.write({ left, right });
     newChunk();
   }
 
   const init = () => {
     newChunk();
-
-    let context;
-    try {
-      context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
-    } catch (e) {
-      context = new AudioContext({ latencyHint: 'interactive' });
-    }
-    const gainNode = context.createGain();
-    gainNode.connect(context.destination);
-
-    spu.setVolume = (volume) => gainNode.gain.setValueAtTime(volume, context.currentTime);
-    spu.setVolume(0.75);
-
-    // autoplay policy: the context may start suspended until a user gesture
-    const resume = () => {
-      if (context.state !== 'suspended') { return; }
-      context.resume().catch(() => { });
-    };
-    resume();
-    for (const type of ['pointerdown', 'keydown', 'touchend', 'drop']) {
-      window.addEventListener(type, resume, { capture: true });
-    }
-
-    if (context.audioWorklet && typeof context.audioWorklet.addModule === 'function') {
-      context.audioWorklet.addModule(worklet.url()).then(() => {
-        const node = new AudioWorkletNode(context, worklet.name, {
-          numberOfInputs: 0,
-          numberOfOutputs: 1,
-          outputChannelCount: [2],
-          processorOptions: { inputRate: SAMPLE_RATE }
-        });
-        node.connect(gainNode);
-        outputPort = node.port;
-        for (const message of pendingChunks) {
-          outputPort.postMessage(message, [message.left.buffer, message.right.buffer]);
-        }
-        pendingChunks = [];
-      }).catch(error => {
-        console.warn('spu: unable to start audio worklet; using ScriptProcessorNode fallback', error);
-        try {
-          startScriptProcessor(context, gainNode);
-        } catch (fallbackError) {
-          console.error('spu: unable to start ScriptProcessorNode fallback', fallbackError);
-        }
-      });
-    }
-    else {
-      try {
-        startScriptProcessor(context, gainNode);
-      } catch (error) {
-        console.error('spu: audio output is unavailable', error);
-      }
-    }
+    output = machine.openAudio?.() ?? null;
   }
-
-
 
   // the voices written to key-on restart, and their ENDX bits clear
   const serviceKeyOn = () => {
@@ -302,20 +147,76 @@ mdlr('enge:psx:spu', ({ include }) => {
   let extVolumeLeft = 0.0;
   let extVolumeRight = 0.0;
 
+  /**
+   * @typedef {object} SwitchedVoice - a voice (`enge:psx:spu-voice`), as the registers with a bit for each voice use it
+   * @property {() => void} keyOff
+   * @property {(enabled: boolean) => void} modOn
+   * @property {() => void} noiseOn
+   * @property {(enabled: number) => void} echoOn
+   */
+
+  /**
+   * What a bit of the registers with a bit for each voice does: `bit` is not 0 when it is set.
+   * @typedef {(voice: SwitchedVoice, bit: number) => void} VoiceAction
+   */
+
+  /**
+   * @param {SwitchedVoice} voice
+   * @param {number} bit
+   */
+  const keyOffVoice = (voice, bit) => { if (bit) { voice.keyOff(); } };
+  /**
+   * @param {SwitchedVoice} voice
+   * @param {number} bit
+   */
+  const modulateVoice = (voice, bit) => { voice.modOn(bit !== 0); };
+  /**
+   * @param {SwitchedVoice} voice
+   * @param {number} bit
+   */
+  const noiseVoice = (voice, bit) => { if (bit) { voice.noiseOn(); } };
+  /**
+   * @param {SwitchedVoice} voice
+   * @param {number} bit
+   */
+  const echoVoice = (voice, bit) => { voice.echoOn(bit); };
+
+  /**
+   * @param {number} first - the voice of bit 0
+   * @param {number} count
+   * @param {number} data - the register
+   * @param {VoiceAction} action
+   */
+  const forVoices = (first, count, data, action) => {
+    for (let i = 0; i < count; ++i) { action(voices[first + i], data & (1 << i)); }
+  };
+
+  /**
+   * @param {number} data - the register: signed, 0x8000 for all of it
+   * @returns {number}
+   */
+  const inputVolume = data => ((data << 16) >> 16) / 0x8000;
+
+  /** @param {number} data - SPUCNT */
+  const writeControl = (data) => {
+    if ((SPUCNT ^ data) & 0x80) { console.log('reverb', data & 0x80 ? 'on' : 'off'); }
+    SPUCNT = data;
+    if ((!left || !right) && SPUCNT & 0x8000) { init(); }
+    // Writing SPUCNT bit 6 (IRQ enable) as 0 acknowledges the IRQ:
+    // SPUSTAT bit 6 clears, and stays clear until the IRQ is enabled
+    // again and the address matches.
+    if (!(SPUCNT & (1 << 6))) { SPUSTAT &= ~(0x0040); }
+    // todo: delayed application of bits 0-5
+    SPUSTATm = (SPUCNT & 0x003F);
+  };
+
   let spu = {
     ENDX: 0x00ffffff,
 
     silence: () => {
       if (left && right) {
         writeIndex = 0;
-        pendingChunks = [];
-        fallbackQueue = [];
-        fallbackOffset = 0;
-        fallbackQueuedFrames = 0;
-        fallbackPlaying = false;
-        fallbackFrac = 0;
-        fallbackCurL = fallbackCurR = fallbackNextL = fallbackNextR = 0;
-        outputPort?.postMessage({ clear: true });
+        output?.clear();
       }
     },
 
@@ -371,44 +272,14 @@ mdlr('enge:psx:spu', ({ include }) => {
           keyOnPending = (keyOnPending & 0xffff) | ((data & 0xff) << 16);
           keyOnWrittenAt = totalSamples;
           break
-        case 0x1d8c: for (let i = 0; i < 16; ++i) {
-          if ((data & (1 << i)) === 0) { continue; }
-          voices[i].keyOff()
-        }
-          break
-        case 0x1d8e: for (let i = 0; i < 8; ++i) {
-          if ((data & (1 << i)) === 0) { continue; }
-          voices[16 + i].keyOff()
-        }
-          break
-        case 0x1d90: for (let i = 0; i < 16; ++i) {
-          voices[i].modOn((data & (1 << i)) !== 0);
-        }
-          break
-        case 0x1d92: for (let i = 0; i < 8; ++i) {
-          voices[16 + i].modOn((data & (1 << i)) !== 0);
-        }
-          break
-        case 0x1d94: for (let i = 0; i < 16; ++i) {
-          if ((data & (1 << i)) === 0) { continue; }
-          voices[i].noiseOn()
-        }
-          break
-        case 0x1d96: for (let i = 0; i < 8; ++i) {
-          if ((data & (1 << i)) === 0) { continue; }
-          voices[16 + i].noiseOn()
-        }
-          break
-        case 0x1d98: for (let i = 0; i < 16; ++i) {
-          // if ((data & (1 << i)) === 0) continue;
-          voices[i].echoOn(data & (1 << i))
-        }
-          break
-        case 0x1d9a: for (let i = 0; i < 8; ++i) {
-          // if ((data & (1 << i)) === 0) continue;
-          voices[16 + i].echoOn(data & (1 << i))
-        }
-          break
+        case 0x1d8c: forVoices(0, 16, data, keyOffVoice); break;
+        case 0x1d8e: forVoices(16, 8, data, keyOffVoice); break;
+        case 0x1d90: forVoices(0, 16, data, modulateVoice); break;
+        case 0x1d92: forVoices(16, 8, data, modulateVoice); break;
+        case 0x1d94: forVoices(0, 16, data, noiseVoice); break;
+        case 0x1d96: forVoices(16, 8, data, noiseVoice); break;
+        case 0x1d98: forVoices(0, 16, data, echoVoice); break;
+        case 0x1d9a: forVoices(16, 8, data, echoVoice); break;
         case 0x1d9c:  // readonly Voice 0..15 on/off
           break
         case 0x1d9e:  // readonly Voice 16..23 on/off
@@ -430,38 +301,21 @@ mdlr('enge:psx:spu', ({ include }) => {
           break
         case 0x1dac: break
         case 0x1daa:
-          if (!(SPUCNT & 0x80) && (data & 0x80)) {
-            console.log('reverb', 'on');
-          }
-          if ((SPUCNT & 0x80) && !(data & 0x80)) {
-            console.log('reverb', 'off');
-          }
-          SPUCNT = data;
-          if ((!left || !right) && SPUCNT & 0x8000) {
-            init();
-          }
-          // Writing SPUCNT bit 6 (IRQ enable) as 0 acknowledges the IRQ:
-          // SPUSTAT bit 6 clears, and stays clear until the IRQ is enabled
-          // again and the address matches.
-          if (!(SPUCNT & (1 << 6))) {
-            SPUSTAT &= ~(0x0040);
-          }
-          // todo: delayed application of bits 0-5
-          SPUSTATm = (SPUCNT & 0x003F);
+          writeControl(data);
           break
         case 0x1dae:  // SPUSTAT (read-only)
           break
         case 0x1db0:
-          cdVolumeLeft = ((data << 16) >> 16) / 0x8000;
+          cdVolumeLeft = inputVolume(data);
           break
         case 0x1db2:
-          cdVolumeRight = ((data << 16) >> 16) / 0x8000;
+          cdVolumeRight = inputVolume(data);
           break
         case 0x1db4:
-          extVolumeLeft = ((data << 16) >> 16) / 0x8000;
+          extVolumeLeft = inputVolume(data);
           break
         case 0x1db6:
-          extVolumeRight = ((data << 16) >> 16) / 0x8000;
+          extVolumeRight = inputVolume(data);
           break
         case 0x1db8:  // ??? Legend of Dragoon
           break
@@ -492,7 +346,7 @@ mdlr('enge:psx:spu', ({ include }) => {
       if (!(addr & 0x007fffff)) { return 0x10; }
 
       let transferSize = ((blck >> 16) * (blck & 0xFFFF) * 4) >>> 0;
-      clearCodeCache(addr, transferSize);
+      machine.clearCodeCache(addr, transferSize);
 
       while (transferSize > 0) {
         ramOffset = ramOffset % memory.byteLength;
@@ -556,7 +410,7 @@ mdlr('enge:psx:spu', ({ include }) => {
   //- init
   for (let i = 0; i < 24; ++i) {
     // mdlr does not cache compiled modules, so this works perfectly
-    const { voice } = include('enge:psx:spu-voice');
+    const { voice } = include('enge:psx:spu-voice', { 'enge:psx:state': { machine } });
     voices[i] = voice.setId(i);
   }
 

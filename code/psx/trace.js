@@ -1,5 +1,8 @@
 mdlr('enge:psx:trace', ({ include }) => {
 
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+
   const gameCodeRegEx = /[A-Za-z]{4}_[0-9]{3}\.[0-9]{2}/;
 
   let line = '';
@@ -14,14 +17,14 @@ mdlr('enge:psx:trace', ({ include }) => {
     switch (programCounter) {
       case 0xa0:
         switch (functionId) {
-          case 0x3c: BIOS_std_out_putchar(cpu.gpr[4]);
+          case 0x3c: BIOS_std_out_putchar(machine.cpu.gpr[4]);
             break;
         }
         break;
 
       case 0xb0:
         switch (functionId) {
-          case 0x3d: BIOS_std_out_putchar(cpu.gpr[4]);
+          case 0x3d: BIOS_std_out_putchar(machine.cpu.gpr[4]);
             break;
         }
         break;

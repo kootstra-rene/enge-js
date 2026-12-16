@@ -1,4 +1,8 @@
-mdlr("enge:webgpu", () => {
+mdlr("enge:webgpu", ({ include }) => {
+
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { settings } = machine;
   Uint32Array.prototype.addVertexDisp = function (x, y, u, v) {
     var xy = (y << 16) | (x & 0xffff);
     var uv = (v << 16) | (u & 0xffff);
@@ -30,7 +34,7 @@ mdlr("enge:webgpu", () => {
     var xy = (y << 16) | (x & 0xffff);
     var uv = (v << 16) | (u & 0xffff);
     var cxy = (cy << 16) | (cx & 0xffff);
-    var txy = (gpu.ty << 16) | (gpu.tx & 0xffff);
+    var txy = (machine.gpu.ty << 16) | (machine.gpu.tx & 0xffff);
 
     var index = this.index >>> 2;
     this[index + 0] = (c & 0xffffff) | (tm << 24);
@@ -39,7 +43,7 @@ mdlr("enge:webgpu", () => {
     this[index + 3] = cxy;
     this[index + 4] = txy;
     // Texture-window offsets only replace coordinate bits selected by the mask.
-    this[index + 5] = (gpu.twin & 0xffff) | (gpu.twin & (gpu.twin << 16));
+    this[index + 5] = (machine.gpu.twin & 0xffff) | (machine.gpu.twin & (machine.gpu.twin << 16));
 
     this.index += 24;
   };
@@ -112,6 +116,32 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
  if(display.flags.y==1u){let x=display.area.x*2u+offset.x*3u;return vec4f(byte(x,p.y),byte(x+1u,p.y),byte(x+2u,p.y),1);}
  return vec4f(textureLoad(source,vec2i(i32(p.x&1023u)*${quality},i32(p.y&511u)*${quality}),0).rgb,1);}
 `;
+  /**
+   * Two triangles with their texture, from its left top (tl, tt) to its right bottom (tr, tb).
+   * @param {Uint32Array} buffer - the vertex buffer
+   * @param {number} x
+   * @param {number} y
+   * @param {number} w
+   * @param {number} h
+   * @param {number} c - the colour
+   * @param {number} mode - the texture mode, and which texels to draw
+   * @param {number} tl
+   * @param {number} tt
+   * @param {number} tr
+   * @param {number} tb
+   * @param {number} cx - where the CLUT is
+   * @param {number} cy
+   */
+  const addQuadUV = (buffer, x, y, w, h, c, mode, tl, tt, tr, tb, cx, cy) => {
+    buffer.addVertexUV(x + 0, y + 0, c, mode, tl, tt, cx, cy);
+    buffer.addVertexUV(x + w, y + 0, c, mode, tr, tt, cx, cy);
+    buffer.addVertexUV(x + 0, y + h, c, mode, tl, tb, cx, cy);
+
+    buffer.addVertexUV(x + w, y + 0, c, mode, tr, tt, cx, cy);
+    buffer.addVertexUV(x + 0, y + h, c, mode, tl, tb, cx, cy);
+    buffer.addVertexUV(x + w, y + h, c, mode, tr, tb, cx, cy);
+  };
+
   class WebGPURenderer {
     constructor(canvas) {
       this.canvas = canvas;
@@ -156,7 +186,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
       d.lost.then((info) => {
         this.error = "WebGPU device lost: " + info.message;
         console.error(this.error);
-        window.spu?.silence();
+        machine.spu?.silence();
       });
       const texture = {
         size: [1024 * quality, 512 * quality],
@@ -611,10 +641,10 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
       this.submitDrawing();
       let area =
         this.displaymode === 2
-          ? gpu.getDisplayArea()
+          ? machine.gpu.getDisplayArea()
           : { x: 0, y: 0, w: 1024, h: 512 };
       if (!area.w || !area.h) { return; }
-      const is24 = !!(gpu.status & (1 << 21)),
+      const is24 = !!(machine.gpu.status & (1 << 21)),
         d = this.device;
       const width = area.w * (is24 ? 1 : quality),
         height = area.h * (is24 ? 1 : quality);
@@ -642,7 +672,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
           area.y,
           area.w,
           area.h,
-          (gpu.status >>> 23) & 1,
+          (machine.gpu.status >>> 23) & 1,
           is24 ? 1 : 0,
           0,
           0,
@@ -695,7 +725,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
     }
     getVertexBuffer(cnt, pid) {
       var select =
-        ((pid || 0) & 0x02000000 ? (gpu.status >> 5) & 3 : 4) | (gpu.tp << 4);
+        ((pid || 0) & 0x02000000 ? (machine.gpu.status >> 5) & 3 : 4) | (machine.gpu.tp << 4);
 
       if (!this.vertexBuffer.canHold(cnt)) {
         this.flushVertexBuffer(true);
@@ -787,16 +817,16 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
         return;
       }
 
-      var u1 = ((data[uv1] >>> 0) & 255) + gpu.quadU;
-      var v1 = ((data[uv1] >>> 8) & 255) + gpu.quadV;
-      var u2 = ((data[uv2] >>> 0) & 255) + gpu.quadU;
-      var v2 = ((data[uv2] >>> 8) & 255) + gpu.quadV;
-      var u3 = ((data[uv3] >>> 0) & 255) + gpu.quadU;
-      var v3 = ((data[uv3] >>> 8) & 255) + gpu.quadV;
+      var u1 = ((data[uv1] >>> 0) & 255) + machine.gpu.quadU;
+      var v1 = ((data[uv1] >>> 8) & 255) + machine.gpu.quadV;
+      var u2 = ((data[uv2] >>> 0) & 255) + machine.gpu.quadU;
+      var v2 = ((data[uv2] >>> 8) & 255) + machine.gpu.quadV;
+      var u3 = ((data[uv3] >>> 0) & 255) + machine.gpu.quadU;
+      var v3 = ((data[uv3] >>> 8) & 255) + machine.gpu.quadV;
       var cx = ((cl >>> 0) & 0x03f) * 16;
       var cy = (cl >>> 6) & 0x1ff;
 
-      var tm = Math.min((gpu.status >> 7) & 3, 2);
+      var tm = Math.min((machine.gpu.status >> 7) & 3, 2);
 
       var semi_transparent = (data[0] & 0x02000000) === 0x02000000;
 
@@ -910,137 +940,81 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
       var textured = (data[0] & 0x04000000) === 0x04000000;
 
       if (!textured) {
-        var buffer = this.getVertexBuffer(6, data[0]);
-        buffer.addVertex(x + 0, y + 0, c);
-        buffer.addVertex(x + w, y + 0, c);
-        buffer.addVertex(x + 0, y + h, c);
-
-        buffer.addVertex(x + w, y + 0, c);
-        buffer.addVertex(x + 0, y + h, c);
-        buffer.addVertex(x + w, y + h, c);
-
-        if (!c && w > 1 && h > 1) {
-          this.flushVertexBuffer(true);
-          this.clearVRAM(x, y, w, h, c, true);
-        }
+        this.drawPlainRectangle(data[0], x, y, w, h);
         return;
       }
 
       var cx = ((cl >>> 0) & 0x03f) * 16;
       var cy = (cl >>> 6) & 0x1ff;
 
-      var tm = Math.min((gpu.status >> 7) & 3, 2);
+      var tm = Math.min((machine.gpu.status >> 7) & 3, 2);
 
       var tl = tx + 0;
       var tr = tx + w;
-      if (gpu.txflip) {
+      if (machine.gpu.txflip) {
         tl = tx + 1;
         tr = tx + 1 - w;
       }
 
       var tt = ty + 0;
       var tb = ty + h;
-      if (gpu.tyflip) {
+      if (machine.gpu.tyflip) {
         tt = ty + 1;
         tb = ty + 1 - h;
       }
 
       var semi_transparent = (data[0] & 0x02000000) === 0x02000000;
 
-      var info = 3;
-      if (semi_transparent) {
-        info = this.getClutInfo(cl, tm);
+      const info = semi_transparent ? this.getClutInfo(cl, tm) : 2;
+
+      if ((info & 2) === 2) {
+        const mode = tm | (semi_transparent ? 24 : 8);
+        addQuadUV(this.getVertexBuffer(6, data[0]), x, y, w, h, c, mode, tl, tt, tr, tb, cx, cy);
       }
-
-      if (!semi_transparent || (info & 2) === 2) {
-        var buffer = this.getVertexBuffer(6, data[0]);
-        buffer.addVertexUV(
-          x + 0,
-          y + 0,
-          c,
-          tm | (semi_transparent ? 24 : 8),
-          tl,
-          tt,
-          cx,
-          cy,
-        );
-        buffer.addVertexUV(
-          x + w,
-          y + 0,
-          c,
-          tm | (semi_transparent ? 24 : 8),
-          tr,
-          tt,
-          cx,
-          cy,
-        );
-        buffer.addVertexUV(
-          x + 0,
-          y + h,
-          c,
-          tm | (semi_transparent ? 24 : 8),
-          tl,
-          tb,
-          cx,
-          cy,
-        );
-
-        buffer.addVertexUV(
-          x + w,
-          y + 0,
-          c,
-          tm | (semi_transparent ? 24 : 8),
-          tr,
-          tt,
-          cx,
-          cy,
-        );
-        buffer.addVertexUV(
-          x + 0,
-          y + h,
-          c,
-          tm | (semi_transparent ? 24 : 8),
-          tl,
-          tb,
-          cx,
-          cy,
-        );
-        buffer.addVertexUV(
-          x + w,
-          y + h,
-          c,
-          tm | (semi_transparent ? 24 : 8),
-          tr,
-          tb,
-          cx,
-          cy,
-        );
-      }
-
-      if (semi_transparent && (info & 1) === 1) {
+      if ((info & 1) === 1) {
         // Opaque texels bypass blending, including direct-colour textures.
-        var buffer = this.getVertexBuffer(6, 0);
-        buffer.addVertexUV(x + 0, y + 0, c, tm | 16, tl, tt, cx, cy);
-        buffer.addVertexUV(x + w, y + 0, c, tm | 16, tr, tt, cx, cy);
-        buffer.addVertexUV(x + 0, y + h, c, tm | 16, tl, tb, cx, cy);
+        addQuadUV(this.getVertexBuffer(6, 0), x, y, w, h, c, tm | 16, tl, tt, tr, tb, cx, cy);
+      }
+    }
+    drawPlainRectangle(command, x, y, w, h) {
+      const c = command & 0xfefefe;
+      const buffer = this.getVertexBuffer(6, command);
+      buffer.addVertex(x + 0, y + 0, c);
+      buffer.addVertex(x + w, y + 0, c);
+      buffer.addVertex(x + 0, y + h, c);
 
-        buffer.addVertexUV(x + w, y + 0, c, tm | 16, tr, tt, cx, cy);
-        buffer.addVertexUV(x + 0, y + h, c, tm | 16, tl, tb, cx, cy);
-        buffer.addVertexUV(x + w, y + h, c, tm | 16, tr, tb, cx, cy);
+      buffer.addVertex(x + w, y + 0, c);
+      buffer.addVertex(x + 0, y + h, c);
+      buffer.addVertex(x + w, y + h, c);
+
+      if (!c && w > 1 && h > 1) {
+        this.flushVertexBuffer(true);
+        this.clearVRAM(x, y, w, h, c, true);
       }
     }
   }
-  window.nextPrimitive = () => {};
-  window.renderer = new WebGPURenderer(document.getElementById("display"));
-  return { ready: /** @type {Promise<void>} */ (window.renderer.ready) };
+  const renderer = new WebGPURenderer(document.getElementById("display"));
+  renderer.variant = 'webgpu';
+
+  return { renderer };
 });
-mdlr("enge:psx:webgpu", ({ include }) => {
-  Object.assign(window, include("enge:utils"));
-  const rendererModule = include("enge:webgpu");
-  window.startWebGPU = async () => {
-    await rendererModule.ready;
-    include("enge:psx");
-    window.init();
+
+mdlr('enge:psx:webgpu', ({ include }) => {
+
+  const { machine } = include('enge:psx:state');
+  const shared = { 'enge:psx:state': { machine } };
+  const { settings } = include('enge:settings');
+  machine.settings = settings;
+
+  const { renderer } = include('enge:webgpu', shared);
+  machine.renderer = renderer;
+
+  // the machine waits for the GPU device
+  const start = async () => {
+    await renderer.ready;
+    const { init } = include('enge:psx', shared);
+    init();
   };
-  return {};
+
+  return { start };
 });

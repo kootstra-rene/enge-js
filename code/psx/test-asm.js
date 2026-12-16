@@ -38,6 +38,7 @@ mdlr('enge:psx:test-asm', () => {
   const REG = new Map(REGS.map((name, i) => [name, i]));
   REG.set('s8', 30);
 
+  /** @param {string} text - an operand */
   const reg = text => {
     const name = text.trim().replace(/^\$/, '');
     if (/^\d+$/.test(name) && +name < 32) { return +name; }
@@ -97,72 +98,103 @@ mdlr('enge:psx:test-asm', () => {
   };
 
   /**
+   * @typedef {object} Source - what is known of the source while it is sized (pass 1)
+   * @property {number} addr - where the next statement goes
+   * @property {Labels} labels
+   * @property {Labels} consts - .set symbols, known while sizing
+   * @property {LocalLabels} locals - numeric label -> addresses
+   * @property {Array<{ addr: number, size: number, encode: (value: ValueOf) => number[] }>} items - what is emitted, and how once the labels are known
+   */
+
+  /**
+   * @param {Source} source
+   * @param {number} size - in words
+   * @param {(value: ValueOf) => number[]} encode
+   */
+  const emit = (source, size, encode) => {
+    source.items.push({ addr: source.addr, size, encode });
+    source.addr += 4 * size;
+  };
+
+  /**
+   * @param {Source} source
+   * @param {number} bytes - a multiple of 4
+   */
+  const zeros = (source, bytes) => {
+    if (bytes) { emit(source, bytes >> 2, () => new Array(bytes >> 2).fill(0)); }
+  };
+
+  /** @typedef {(source: Source, args: string[]) => void} Directive */
+
+  /** @type {Directive} a symbol (constants only) */
+  const define = (source, args) => {
+    if (args.length !== 2) { return; }
+    source.labels[args[0]] = source.consts[args[0]] = evaluate(args[1], source.labels, source.addr, source.locals);
+  };
+
+  // the others are ignored
+  /** @type {Object<string, Directive>} */
+  const DIRECTIVES = {
+    '.word': (source, args) => emit(source, args.length, value => args.map(a => value(a) >>> 0)),
+    '.space': (source, args) => {
+      const n = Number(args[0]);
+      if (n & 3) { throw new Error('.space must be a multiple of 4'); }
+      zeros(source, n);
+    },
+    '.align': (source, args) => {
+      const a = 1 << Number(args[0]);
+      zeros(source, ((source.addr + a - 1) & ~(a - 1)) - source.addr);
+    },
+    '.set': define,
+    '.equ': define,
+  };
+  DIRECTIVES['.skip'] = DIRECTIVES['.space'];
+
+  // notes the labels a statement starts with, and gives the rest of it
+  const takeLabels = (source, statement) => {
+    let line = statement.trim();
+    let m;
+    while ((m = /^([A-Za-z_.$][\w.$]*|\d+)\s*:/.exec(line))) {
+      if (/^\d+$/.test(m[1])) { (source.locals[m[1]] ||= []).push(source.addr); }
+      else { source.labels[m[1]] = source.addr; }
+      line = line.slice(m[0].length).trim();
+    }
+    return line;
+  };
+
+  const readStatement = (source, statement) => {
+    const line = takeLabels(source, statement);
+    if (!line) { return; }
+    const [, op, rest = ''] = /^(\S+)\s*(.*)$/.exec(line);
+    const mnemonic = op.toLowerCase();
+    const args = operands(rest);
+    if (mnemonic.startsWith('.')) {
+      DIRECTIVES[mnemonic]?.(source, args);
+      return;
+    }
+    const at = source.addr;
+    const size = sizeOf(mnemonic, args, source.consts);
+    emit(source, size, value => encode(mnemonic, args, at, value, line, size));
+  };
+
+  /**
    * @param {string} source - MIPS assembly
    * @param {number} [origin] - address of the first instruction
    * @returns {Assembly}
    */
   const assemble = (source, origin = 0) => {
     origin >>>= 0;
-    const labels = {};
-    const consts = {}; // .set symbols, known while sizing
-    const locals = {}; // numeric label -> addresses
-    const items = []; // { addr, size, emit(value) }
-
-    let addr = origin;
-    const statements = stripComments(source).split(/[\n;]/);
-
     // Pass 1: labels and sizes. Each item knows how to encode itself once the
     // labels are known.
-    for (let raw of statements) {
-      let line = raw.trim();
-      let m;
-      while ((m = /^([A-Za-z_.$][\w.$]*|\d+)\s*:/.exec(line))) {
-        if (/^\d+$/.test(m[1])) { (locals[m[1]] ||= []).push(addr); }
-        else { labels[m[1]] = addr; }
-        line = line.slice(m[0].length).trim();
-      }
-      if (!line) { continue; }
-      const [, op, rest = ''] = /^(\S+)\s*(.*)$/.exec(line);
-      const mnemonic = op.toLowerCase();
-      const args = operands(rest);
-      const at = addr;
-
-      if (mnemonic === '.word') {
-        items.push({ addr: at, size: args.length, encode: value => args.map(a => value(a) >>> 0) });
-        addr += 4 * args.length;
-        continue;
-      }
-      if (mnemonic === '.space' || mnemonic === '.skip') {
-        const n = Number(args[0]);
-        if (n & 3) { throw new Error('.space must be a multiple of 4'); }
-        items.push({ addr: at, size: n >> 2, encode: () => new Array(n >> 2).fill(0) });
-        addr += n;
-        continue;
-      }
-      if (mnemonic === '.align') {
-        const a = 1 << Number(args[0]);
-        const pad = ((addr + a - 1) & ~(a - 1)) - addr;
-        if (pad) { items.push({ addr: at, size: pad >> 2, encode: () => new Array(pad >> 2).fill(0) }); }
-        addr += pad;
-        continue;
-      }
-      // .set NAME, value / .equ NAME, value: a symbol (constants only)
-      if ((mnemonic === '.set' || mnemonic === '.equ') && args.length === 2) {
-        labels[args[0]] = consts[args[0]] = evaluate(args[1], labels, addr, locals);
-        continue;
-      }
-      if (mnemonic.startsWith('.')) { continue; }
-
-      const size = sizeOf(mnemonic, args, consts);
-      items.push({ addr: at, size, encode: value => encode(mnemonic, args, at, value, line, size) });
-      addr += 4 * size;
-    }
+    /** @type {Source} */
+    const read = { addr: origin, labels: {}, consts: {}, locals: {}, items: [] };
+    for (const statement of stripComments(source).split(/[\n;]/)) { readStatement(read, statement); }
 
     // Pass 2: encode
+    const { labels, locals } = read;
     const words = [];
-    for (const item of items) {
-      const value = text => evaluate(text, labels, item.addr, locals);
-      const out = item.encode(value);
+    for (const item of read.items) {
+      const out = item.encode(text => evaluate(text, labels, item.addr, locals));
       if (out.length !== item.size) { throw new Error(`internal size mismatch at ${item.addr.toString(16)}`); }
       for (const w of out) { words.push(w >>> 0); }
     }
@@ -256,16 +288,165 @@ mdlr('enge:psx:test-asm', () => {
    */
   const I = (op, rs, rt, imm) => ((op << 26) | (rs << 21) | (rt << 16) | (imm & 0xffff)) >>> 0;
 
+  /** @param {string} text - an operand */
   const parseMem = text => {
     const m = /^(.*)\((\$?\w+)\)$/.exec(text.trim());
     if (!m) { throw new Error(`not a memory operand: ${text}`); }
     return { offset: m[1].trim() || '0', base: reg(m[2]) };
   };
 
+  /** @param {string} text - an operand */
   const copReg = text => {
     const t = text.trim().replace(/^\$/, '');
     if (/^\d+$/.test(t)) { return +t; }
     throw new Error(`not a coprocessor register: ${text}`);
+  };
+
+  /**
+   * @typedef {object} Instruction - what an encoder gets
+   * @property {string} mnemonic - lower case
+   * @property {string[]} args - its operands
+   * @property {ValueOf} value - evaluates an operand
+   * @property {(text: string) => number} imm16 - a 16-bit immediate
+   * @property {(text: string) => number} branch - the offset to a branch's target
+   * @property {number} size - in words
+   * @property {string} line - the statement, for errors
+   */
+  /** @typedef {(instruction: Instruction) => number[]} Encoder - gives the instruction words */
+
+  // two-operand shorthands: op rd, rt == op rd, rd, rt
+  const THREE_OPERANDS = new Set(['add', 'addu', 'sub', 'subu', 'and', 'or', 'xor', 'nor', 'slt', 'sltu', 'sll', 'srl', 'sra', 'sllv', 'srlv', 'srav',
+    ...Object.keys(IMM)]);
+
+  // --- R-type ---
+  /** @type {Encoder} */
+  const shift = ({ mnemonic, args, value }) => [R(0, reg(args[1]), reg(args[0]), value(args[2]) & 31, FUNCT[mnemonic])];
+  /** @type {Encoder} */
+  const shiftBy = ({ mnemonic, args }) => [R(reg(args[2]), reg(args[1]), reg(args[0]), 0, FUNCT[mnemonic])];
+  /** @type {Encoder} */
+  const moveFrom = ({ mnemonic, args }) => [R(0, 0, reg(args[0]), 0, FUNCT[mnemonic])];
+  /** @type {Encoder} */
+  const moveTo = ({ mnemonic, args }) => [R(reg(args[0]), 0, 0, 0, FUNCT[mnemonic])];
+  /** @type {Encoder} */
+  const multiply = ({ mnemonic, args }) => {
+    const [rs, rt] = args.length === 3 ? args.slice(1) : args;
+    return [R(reg(rs), reg(rt), 0, 0, FUNCT[mnemonic])];
+  };
+  /** @type {Encoder} */
+  const arithmetic = ({ mnemonic, args }) => [R(reg(args[1]), reg(args[2]), reg(args[0]), 0, FUNCT[mnemonic])];
+
+  /**
+   * @param {string[]} args - the codes of a break
+   * @param {ValueOf} value
+   * @returns {number}
+   */
+  const breakCode = (args, value) => {
+    const [high, low] = args.map(arg => value(arg) & 0x3ff);
+    return ((high ?? 0) << 10) | (low ?? 0);
+  };
+
+  // --- immediates and memory ---
+  /** @type {Encoder} */
+  const immediate = ({ mnemonic, args, value, line }) => {
+    const v = value(args[2]);
+    const lowest = ['andi', 'ori', 'xori'].includes(mnemonic) ? 0 : -0x8000;
+    if (v < lowest || v > 0xffff) { throw new Error(`immediate out of range in "${line}"`); }
+    return [I(IMM[mnemonic], reg(args[1]), reg(args[0]), v)];
+  };
+  /** @type {Encoder} */
+  const memory = ({ mnemonic, args, imm16 }) => {
+    const { offset, base } = parseMem(args[1]);
+    const rt = /^(lwc|swc)/.test(mnemonic) ? copReg(args[0]) : reg(args[0]);
+    return [I(MEM[mnemonic], base, rt, imm16(offset))];
+  };
+  /** @type {Encoder} */
+  const loadImmediate = ({ args, value, size }) => {
+    const rt = reg(args[0]);
+    const v = value(args[1]) >>> 0;
+    const s = v << 0;
+    if (size !== 1) { return [I(0x0f, 0, rt, v >>> 16), I(0x0d, rt, rt, v & 0xffff)]; }
+    if (s >= -0x8000 && s <= 0x7fff) { return [I(0x09, 0, rt, s)]; }
+    return v <= 0xffff ? [I(0x0d, 0, rt, v)] : [I(0x0f, 0, rt, v >>> 16)];
+  };
+  /** @type {Encoder} */
+  const loadAddress = ({ args, value }) => {
+    const rt = reg(args[0]);
+    const v = value(args[1]) >>> 0;
+    return [I(0x0f, 0, rt, ((v + 0x8000) >>> 16) & 0xffff), I(0x09, rt, rt, v & 0xffff)];
+  };
+
+  // --- branches and jumps ---
+  /** @param {number} op - compares two registers */
+  const branchOn = (op) => /** @type {Encoder} */ (({ args, branch }) => [I(op, reg(args[0]), reg(args[1]), branch(args[2]))]);
+  /** @param {number} op - compares one register with zero */
+  const branchZero = (op) => /** @type {Encoder} */ (({ args, branch }) => [I(op, reg(args[0]), 0, branch(args[1]))]);
+  /** @type {Encoder} */
+  const branchSign = ({ mnemonic, args, branch }) => [I(0x01, reg(args[0]), REGIMM[mnemonic], branch(args[1]))];
+  /** @param {number} op */
+  const jump = (op) => /** @type {Encoder} */ (({ args, value }) => [((op << 26) | ((value(args[0]) >>> 2) & 0x3ffffff)) >>> 0]);
+
+  // --- coprocessors: the number is in the mnemonic ---
+  const COP_MOVE = { mf: 0, cf: 2, mt: 4, ct: 6 };
+  /** @type {Encoder} mfcN rt, rd / mtcN rt, rd / cfcN / ctcN */
+  const copMove = ({ mnemonic, args }) => {
+    const rs = COP_MOVE[mnemonic.slice(0, 2)];
+    return [(((0x10 + +mnemonic[3]) << 26) | (rs << 21) | (reg(args[0]) << 16) | (copReg(args[1]) << 11)) >>> 0];
+  };
+  /** @type {Encoder} bcNf / bcNt */
+  const copBranch = ({ mnemonic, args, branch }) =>
+    [(((0x10 + +mnemonic[2]) << 26) | (8 << 21) | ((mnemonic[3] === 't' ? 1 : 0) << 16) | branch(args[0])) >>> 0];
+  /** @type {Encoder} copN imm25: a coprocessor command */
+  const copCommand = ({ mnemonic, args, value }) =>
+    [(((0x10 + +mnemonic[3]) << 26) | (1 << 25) | (value(args[0]) & 0x1ffffff)) >>> 0];
+
+  /**
+   * @param {string[]} mnemonics
+   * @param {Encoder} encoder - of all of them
+   * @returns {Object<string, Encoder>}
+   */
+  const all = (mnemonics, encoder) => Object.fromEntries(mnemonics.map(mnemonic => [mnemonic, encoder]));
+
+  /** @type {Object<string, Encoder>} */
+  const ENCODERS = {
+    ...all(Object.keys(FUNCT), arithmetic),
+    ...all(['sll', 'srl', 'sra'], shift),
+    ...all(['sllv', 'srlv', 'srav'], shiftBy),
+    ...all(['mfhi', 'mflo'], moveFrom),
+    ...all(['mthi', 'mtlo', 'jr'], moveTo),
+    ...all(['mult', 'multu', 'div', 'divu'], multiply),
+    jalr: ({ args }) => [args.length === 1 ? R(reg(args[0]), 0, 31, 0, FUNCT.jalr) : R(reg(args[1]), 0, reg(args[0]), 0, FUNCT.jalr)],
+    syscall: ({ args, value }) => [((args.length ? value(args[0]) & 0xfffff : 0) << 6 | FUNCT.syscall) >>> 0],
+    break: ({ args, value }) => [((breakCode(args, value) << 6) | FUNCT.break) >>> 0],
+
+    ...all(Object.keys(IMM), immediate),
+    ...all(Object.keys(MEM), memory),
+    lui: ({ args, imm16 }) => [I(0x0f, 0, reg(args[0]), imm16(args[1]))],
+    li: loadImmediate,
+    la: loadAddress,
+
+    ...all(Object.keys(REGIMM), branchSign),
+    beq: branchOn(0x04),
+    bne: branchOn(0x05),
+    blez: branchZero(0x06),
+    bgtz: branchZero(0x07),
+    beqz: branchZero(0x04),
+    bnez: branchZero(0x05),
+    b: ({ args, branch }) => [I(0x04, 0, 0, branch(args[0]))],
+    bal: ({ args, branch }) => [I(0x01, 0, 0x11, branch(args[0]))],
+    j: jump(0x02),
+    jal: jump(0x03),
+
+    nop: () => [0],
+    move: ({ args }) => [R(reg(args[1]), 0, reg(args[0]), 0, FUNCT.or)], // as GNU as encodes it
+    neg: ({ args }) => [R(0, reg(args[1]), reg(args[0]), 0, FUNCT.sub)],
+    negu: ({ args }) => [R(0, reg(args[1]), reg(args[0]), 0, FUNCT.subu)],
+    not: ({ args }) => [R(reg(args[1]), 0, reg(args[0]), 0, FUNCT.nor)],
+
+    ...all(Object.keys(GTE), ({ mnemonic }) => [((0x25 << 25) | GTE[mnemonic]) >>> 0]),
+    ...all(['mfc', 'cfc', 'mtc', 'ctc'].flatMap(name => [0, 1, 2, 3].map(z => name + z)), copMove),
+    ...all([0, 1, 2, 3].flatMap(z => [`bc${z}f`, `bc${z}t`]), copBranch),
+    ...all([0, 1, 2, 3].map(z => `cop${z}`), copCommand),
+    rfe: () => [0x42000010],
   };
 
   /**
@@ -284,108 +465,15 @@ mdlr('enge:psx:test-asm', () => {
       return v & 0xffff;
     };
     const branch = text => {
-      const target = value(text);
-      const offset = (target - (pc + 4)) >> 2;
+      const offset = (value(text) - (pc + 4)) >> 2;
       if (offset < -0x8000 || offset > 0x7fff) { throw new Error(`branch out of range in "${line}"`); }
       return offset & 0xffff;
     };
 
-    // two-operand shorthands: op rd, rt == op rd, rd, rt
-    const threeOp = ['add', 'addu', 'sub', 'subu', 'and', 'or', 'xor', 'nor', 'slt', 'sltu', 'sll', 'srl', 'sra', 'sllv', 'srlv', 'srav'];
-    if ((threeOp.includes(mnemonic) || mnemonic in IMM) && args.length === 2) { args = [args[0], ...args]; }
-    if (mnemonic === 'j' && /^\$/.test(args[0])) { mnemonic = 'jr'; }
-
-    if (mnemonic in FUNCT) {
-      const f = FUNCT[mnemonic];
-      switch (mnemonic) {
-        case 'sll': case 'srl': case 'sra':
-          return [R(0, reg(args[1]), reg(args[0]), value(args[2]) & 31, f)];
-        case 'sllv': case 'srlv': case 'srav':
-          return [R(reg(args[2]), reg(args[1]), reg(args[0]), 0, f)];
-        case 'jr': return [R(reg(args[0]), 0, 0, 0, f)];
-        case 'jalr': return args.length === 1 ? [R(reg(args[0]), 0, 31, 0, f)] : [R(reg(args[1]), 0, reg(args[0]), 0, f)];
-        case 'syscall': return [((args.length ? value(args[0]) & 0xfffff : 0) << 6 | f) >>> 0];
-        case 'break': {
-          const code = args.length ? ((value(args[0]) & 0x3ff) << 10) | (args.length > 1 ? value(args[1]) & 0x3ff : 0) : 0;
-          return [((code << 6) | f) >>> 0];
-        }
-        case 'mfhi': case 'mflo': return [R(0, 0, reg(args[0]), 0, f)];
-        case 'mthi': case 'mtlo': return [R(reg(args[0]), 0, 0, 0, f)];
-        case 'mult': case 'multu': case 'div': case 'divu': {
-          const a = args.length === 3 ? args.slice(1) : args;
-          return [R(reg(a[0]), reg(a[1]), 0, 0, f)];
-        }
-        default: return [R(reg(args[1]), reg(args[2]), reg(args[0]), 0, f)];
-      }
-    }
-    if (mnemonic in IMM) {
-      const v = value(args[2]);
-      const ok = (mnemonic === 'andi' || mnemonic === 'ori' || mnemonic === 'xori') ? v >= 0 && v <= 0xffff : v >= -0x8000 && v <= 0xffff;
-      if (!ok) { throw new Error(`immediate out of range in "${line}"`); }
-      return [I(IMM[mnemonic], reg(args[1]), reg(args[0]), v)];
-    }
-    if (mnemonic in MEM) {
-      const { offset, base } = parseMem(args[1]);
-      const rt = /^(lwc|swc)/.test(mnemonic) ? copReg(args[0]) : reg(args[0]);
-      return [I(MEM[mnemonic], base, rt, imm16(offset))];
-    }
-    if (mnemonic in REGIMM) { return [I(0x01, reg(args[0]), REGIMM[mnemonic], branch(args[1]))]; }
-    if (mnemonic in GTE) { return [((0x25 << 25) | GTE[mnemonic]) >>> 0]; }
-
-    switch (mnemonic) {
-      case 'lui': return [I(0x0f, 0, reg(args[0]), imm16(args[1]))];
-      case 'beq': return [I(0x04, reg(args[0]), reg(args[1]), branch(args[2]))];
-      case 'bne': return [I(0x05, reg(args[0]), reg(args[1]), branch(args[2]))];
-      case 'blez': return [I(0x06, reg(args[0]), 0, branch(args[1]))];
-      case 'bgtz': return [I(0x07, reg(args[0]), 0, branch(args[1]))];
-      case 'beqz': return [I(0x04, reg(args[0]), 0, branch(args[1]))];
-      case 'bnez': return [I(0x05, reg(args[0]), 0, branch(args[1]))];
-      case 'b': return [I(0x04, 0, 0, branch(args[0]))];
-      case 'bal': return [I(0x01, 0, 0x11, branch(args[0]))];
-      case 'j': return [((0x02 << 26) | ((value(args[0]) >>> 2) & 0x3ffffff)) >>> 0];
-      case 'jal': return [((0x03 << 26) | ((value(args[0]) >>> 2) & 0x3ffffff)) >>> 0];
-      case 'nop': return [0];
-      case 'move': return [R(reg(args[1]), 0, reg(args[0]), 0, FUNCT.or)]; // as GNU as encodes it
-      case 'negu': case 'neg': return [R(0, reg(args[1]), reg(args[0]), 0, mnemonic === 'neg' ? FUNCT.sub : FUNCT.subu)];
-      case 'not': return [R(reg(args[1]), 0, reg(args[0]), 0, FUNCT.nor)];
-      case 'li': {
-        const rt = reg(args[0]);
-        const v = value(args[1]) >>> 0;
-        const s = (v << 0);
-        if (size === 1) {
-          if (s >= -0x8000 && s <= 0x7fff) { return [I(0x09, 0, rt, s)]; }
-          if (v <= 0xffff) { return [I(0x0d, 0, rt, v)]; }
-          return [I(0x0f, 0, rt, v >>> 16)];
-        }
-        return [I(0x0f, 0, rt, v >>> 16), I(0x0d, rt, rt, v & 0xffff)];
-      }
-      case 'la': {
-        const rt = reg(args[0]);
-        const v = value(args[1]) >>> 0;
-        return [I(0x0f, 0, rt, ((v + 0x8000) >>> 16) & 0xffff), I(0x09, rt, rt, v & 0xffff)];
-      }
-      // coprocessor moves: mfcN rt, rd / mtcN rt, rd / cfcN / ctcN
-      case 'mfc0': case 'mfc1': case 'mfc2': case 'mfc3':
-      case 'cfc0': case 'cfc1': case 'cfc2': case 'cfc3':
-      case 'mtc0': case 'mtc1': case 'mtc2': case 'mtc3':
-      case 'ctc0': case 'ctc1': case 'ctc2': case 'ctc3': {
-        const z = +mnemonic[3];
-        const rs = { mf: 0, cf: 2, mt: 4, ct: 6 }[mnemonic.slice(0, 2)];
-        return [(((0x10 + z) << 26) | (rs << 21) | (reg(args[0]) << 16) | (copReg(args[1]) << 11)) >>> 0];
-      }
-      case 'rfe': return [0x42000010];
-      // coprocessor condition branches: bcNf / bcNt
-      case 'bc0f': case 'bc0t': case 'bc1f': case 'bc1t': case 'bc2f': case 'bc2t': case 'bc3f': case 'bc3t': {
-        const z = +mnemonic[2];
-        return [(((0x10 + z) << 26) | (8 << 21) | ((mnemonic[3] === 't' ? 1 : 0) << 16) | branch(args[0])) >>> 0];
-      }
-      // copN imm25: a coprocessor command
-      case 'cop0': case 'cop1': case 'cop2': case 'cop3': {
-        const z = +mnemonic[3];
-        return [(((0x10 + z) << 26) | (1 << 25) | (value(args[0]) & 0x1ffffff)) >>> 0];
-      }
-    }
-    throw new Error(`unknown instruction: ${line}`);
+    if (THREE_OPERANDS.has(mnemonic) && args.length === 2) { args = [args[0], ...args]; }
+    if (mnemonic === 'j' && args[0].startsWith('$')) { mnemonic = 'jr'; }
+    if (!Object.hasOwn(ENCODERS, mnemonic)) { throw new Error(`unknown instruction: ${line}`); }
+    return ENCODERS[mnemonic]({ mnemonic, args, value, imm16, branch, size, line });
   };
 
   return { assemble, REGS };

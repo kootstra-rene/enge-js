@@ -1,28 +1,33 @@
+/**
+ * The emulator on its page: the machine, the pads and the page's controls. The `enge:psx:state` it is given
+ * has the renderer and the settings (see `enge:psx:webgl2`). `init` starts it.
+ */
 mdlr('enge:psx', ({ include }) => {
 
-  Object.assign(window,
-    include('enge:psx:core'),
-    include('enge:psx:trace'),
-  );
+  const { machine } = include('enge:psx:state');
+  const shared = { 'enge:psx:state': { machine } };
+  const { writeStorageStream } = include('enge:utils');
 
-  Object.assign(window,
-    include('enge:psx:serial'),
-    include('enge:psx:gamepad'),
+  const { openAudio } = include('enge:psx:spu-output');
+  machine.openAudio = openAudio;
+  machine.params = new URLSearchParams(location.search);
+  if (localStorage.getItem('enge-debug-cdrom') === '1') { machine.params.set('debug-cd', ''); }
+  machine.logCompiler = location.protocol === 'file:';
+  machine.saveMemoryCard = (slot, bytes) => writeStorageStream(`card${slot}`, bytes);
 
-    include('enge:psx:cpu'),
-    include('enge:psx:cdr'),
-    include('enge:psx:mdec'),
-    include('enge:psx:gpu'),
-    include('enge:psx:gte'),
-    include('enge:psx:pgxp'),
-    include('enge:psx:mmu'),
-    include('enge:psx:rec'),
-    include('enge:psx:spu'),
-    include('enge:psx:stall'),
-  );
+  include('enge:psx:machine', shared);
 
-  Object.assign(window,
-    include('enge:psx:index'),
-  );
+  const { trace } = include('enge:psx:trace', shared);
+  machine.trace = trace;
 
-})
+  const { stall } = machine;
+  if (stall.enabled) {
+    document.addEventListener('enge:stall-capture', () => { console.log(`[STALL] ${stall.capture()}`); });
+    document.addEventListener('enge:stall-status', () => { console.log('[STALL]', stall.status()); });
+  }
+
+  const { init, abort } = include('enge:psx:index', shared);
+  machine.abort = abort;
+
+  return { init };
+});

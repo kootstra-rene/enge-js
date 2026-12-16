@@ -2,21 +2,19 @@
 
 mdlr('enge:psx:mmu', ({ include }) => {
 
-  const irqDebug = new URLSearchParams(window.location.search).has('debug-cd');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { psx, cpu, cdr, gpu, mdc, joy, map, map8, map16, ram, codeWords } = machine;
+  const { hex } = include('enge:hex');
+
+  const irqDebug = machine.params.has('debug-cd');
   const irqLog = (...args) => {
     if (irqDebug) { console.debug('[IRQ]', ...args); }
   };
 
-  const { dma } = include('enge:psx:dma');
-  const { rtc } = include('enge:psx:rtc');
-
-  window.dma = dma; // todo: fix this dependency of mdec
-
-  const map = new Int32Array(0x02000000 >> 2);
-  const map8 = new Int8Array(map.buffer);
-  const map16 = new Int16Array(map.buffer);
-  const ram = new DataView(map.buffer, 0, 2 * 1024 * 1024);
-  const rom = new DataView(map.buffer, 0x01c00000, 512 * 1024);
+  const shared = { 'enge:psx:state': { machine } };
+  const { dma } = include('enge:psx:dma', shared);
+  const { rtc } = include('enge:psx:rtc', shared);
 
   /**
    * @param {number} addr - physical address of an i/o register
@@ -33,7 +31,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
       case reg >= 0x1100 && reg < 0x1130:
         return rtc.rd32(reg);
       case reg >= 0x1C00 && reg < 0x2000:
-        return !(reg & 1) && spu.getInt16(reg);
+        return !(reg & 1) && machine.spu.getInt16(reg);
     }
 
     switch (addr & 0x3fff) {
@@ -92,7 +90,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
     if (base === 0x01fe0130) {
       return map8[base >>> 0] >> 0;
     }
-    abort(hex(base, 8));
+    machine.abort(hex(base, 8));
   }
 
   /**
@@ -110,7 +108,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
       case reg >= 0x1100 && reg < 0x1130:
         return rtc.rd32(reg);
       case reg >= 0x1C00 && reg < 0x2000:
-        return spu.getInt16(reg);
+        return machine.spu.getInt16(reg);
     }
 
     switch (addr & 0x3fff) {
@@ -169,7 +167,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
     if (base === 0x01fe0130) {
       return map16[base >>> 1] >> 0;
     }
-    abort(hex(base, 8));
+    machine.abort(hex(base, 8));
   }
 
   /**
@@ -217,11 +215,11 @@ mdlr('enge:psx:mmu', ({ include }) => {
           return map[addr >>> 2] >> 0;
         }
         if ((addr >= 0x01801C00) && (addr < 0x01802000)) {
-          return (spu.getInt16(addr & 0x3fff) & 0xffff) | (spu.getInt16((addr + 2) & 0x3fff) << 16);
+          return (machine.spu.getInt16(addr & 0x3fff) & 0xffff) | (machine.spu.getInt16((addr + 2) & 0x3fff) << 16);
         }
         break;
     }
-    abort(hex(addr, 8));
+    machine.abort(hex(addr, 8));
   }
 
   /**
@@ -253,7 +251,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
       psx.clock += 24;
       return map[base >>> 2];
     }
-    abort(hex(base, 8));
+    machine.abort(hex(base, 8));
   }
 
   /**
@@ -287,7 +285,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
         irqLog('I_MASK write8', `0x${(data & 0xff).toString(16)}`);
         return;
     }
-    abort(hex(addr, 8));
+    machine.abort(hex(addr, 8));
   }
 
   /**
@@ -298,7 +296,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
     if (base < 0x00800000) {
       const addr = base & 0x001fffff;
       map8[(addr | cpu.forceWriteBits) >>> 0] = data;
-      if (codeWords[addr >>> 2]) { invalidateCodeWord(addr); }
+      if (codeWords[addr >>> 2]) { machine.invalidateCodeWord(addr); }
       return;
     }
     if ((base >= 0x01800000) && (base < 0x01802000)) {
@@ -316,7 +314,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
       map8[base >>> 0] = data;
       return;
     }
-    abort(hex(base, 8));
+    machine.abort(hex(base, 8));
   }
 
   /**
@@ -335,7 +333,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
         rtc.wr32(reg, data);
         return;
       case reg >= 0x1C00 && reg < 0x2000:
-        spu.setInt16(reg, data >>> 0);
+        machine.spu.setInt16(reg, data >>> 0);
         return;
     }
 
@@ -357,7 +355,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
         irqLog('I_MASK write16', `0x${(data >>> 0).toString(16)}`);
         return;
     }
-    abort(hex(addr, 8));
+    machine.abort(hex(addr, 8));
   }
 
   /**
@@ -368,7 +366,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
     if (base < 0x00800000) {
       const addr = base & 0x001fffff;
       map16[(addr | cpu.forceWriteBits) >>> 1] = data;
-      if (codeWords[addr >>> 2]) { invalidateCodeWord(addr); }
+      if (codeWords[addr >>> 2]) { machine.invalidateCodeWord(addr); }
       return;
     }
     if ((base >= 0x01800000) && (base < 0x01802000)) {
@@ -380,7 +378,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
       map16[base >>> 1] = data;
       return;
     }
-    abort(hex(base, 8));
+    machine.abort(hex(base, 8));
   }
 
   /**
@@ -398,8 +396,8 @@ mdlr('enge:psx:mmu', ({ include }) => {
         rtc.wr32(reg, data);
         return;
       case reg >= 0x1C00 && reg < 0x2000:
-        spu.setInt16(reg + 0, data >>> 0);
-        spu.setInt16(reg + 2, data >>> 16);
+        machine.spu.setInt16(reg + 0, data >>> 0);
+        machine.spu.setInt16(reg + 2, data >>> 16);
         return;
     }
 
@@ -428,7 +426,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
       case 0x1820: mdc.wr32r1820(data); return;
       case 0x1824: mdc.wr32r1824(data); return;
     }
-    abort(hex(addr, 8));
+    machine.abort(hex(addr, 8));
   }
 
   /**
@@ -439,7 +437,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
     if (base < 0x00800000) {
       const addr = base & 0x001fffff;
       map[(addr | cpu.forceWriteBits) >>> 2] = data;
-      if (codeWords[addr >>> 2]) { invalidateCodeWord(addr); }
+      if (codeWords[addr >>> 2]) { machine.invalidateCodeWord(addr); }
       return;
     }
     if ((base >= 0x01800000) && (base < 0x01802000)) {
@@ -455,11 +453,11 @@ mdlr('enge:psx:mmu', ({ include }) => {
       map[base >>> 2] = data;
       return;
     }
-    abort(hex(base, 8));
+    machine.abort(hex(base, 8));
   }
 
   return {
-    map, map8, map16, ram, rom, memRead8, memRead16, memRead32, memWrite8, memWrite16, memWrite32
+    dma, memRead8, memRead16, memRead32, memWrite8, memWrite16, memWrite32
   }
 
 })

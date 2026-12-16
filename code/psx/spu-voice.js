@@ -1,5 +1,8 @@
 mdlr('enge:psx:spu-voice', ({ include }) => {
 
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+
 
   let id = 0;
   // ADSR: the phase (0 off, 1 attack, 2 decay, 3 sustain, 4 release) and
@@ -277,7 +280,7 @@ mdlr('enge:psx:spu-voice', ({ include }) => {
     blockAddress = (blockAddress + 16) & 0x7ffff;
     if (blockFlags & 1) {
       blockAddress = repeatAddress;
-      spu.ENDX |= (1 << id);
+      machine.spu.ENDX |= (1 << id);
       if (!(blockFlags & 2)) {
         adsrState = 0;
         adsrLevel = 0;
@@ -344,7 +347,7 @@ mdlr('enge:psx:spu-voice', ({ include }) => {
         decodeBlock(ram);
       }
       // the IRQ address matches while the voice plays the block holding it
-      spu.checkIrq(voice);
+      machine.spu.checkIrq(voice);
 
       const sample = interpolate();
       if (adsrState) { mixADSR(); }

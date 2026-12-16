@@ -1,12 +1,13 @@
 mdlr('[test]enge:psx:rec', ({ include, test }) => {
 
-  const { describe, it, expect, before, after } = test;
+  const { describe, it, expect, before } = test;
+  const { schedulerOf, cpuOf, rendererOf } = include('enge:psx:test-parts');
+  include('[decl]enge:psx');
 
-  const { stubWindow } = include('enge:psx:test-window');
-  let restoreWindow;
-
-  const globalNames = ['psx', 'cpu', 'map', 'renderer', 'context', 'abort', 'hex', 'trace', 'calls', 'getCacheEntry', 'fastCache', 'invalidateCache', 'memRead32'];
-  const savedGlobals = {};
+  const { machine } = include('enge:psx:state');
+  const shared = { 'enge:psx:state': { machine } };
+  const { map } = machine;
+  let psx, cpu, getCacheEntry;
 
   // R-type JALR: rs in bits 21..25, rd in bits 11..15, funct 0x09
   const JALR = (rd, rs) => ((rs << 21) | (rd << 11) | 0x09) >>> 0;
@@ -53,37 +54,17 @@ mdlr('[test]enge:psx:rec', ({ include, test }) => {
   };
 
   before(async () => {
-    for (const name of globalNames) { savedGlobals[name] = globalThis[name]; }
-    restoreWindow = stubWindow({ location: { href: '', search: '' } });
-    globalThis.abort = message => { throw new Error(`abort: ${message}`); };
-    globalThis.hex = (value, length) => (value >>> 0).toString(16).padStart(length || 8, '0');
-    globalThis.trace = () => {};
-    globalThis.calls = 0;
-    globalThis.psx = { clock: 0, addEvent: () => ({}), setEvent: () => {} };
-    globalThis.renderer = { fpsRenderCounter: 0, fpsCounter: 0 };
-    globalThis.context = { counter: 0 };
-    globalThis.map = new Int32Array(0x00200000 >> 2);
-    globalThis.memRead32 = addr => map[addr >>> 2];
-    const { cpu: realCpu } = include('enge:psx:cpu');
-    globalThis.cpu = {
-      gpr: new Int32Array(32), dr: 0, dv: 0,
+    psx = machine.psx = schedulerOf();
+    machine.renderer = rendererOf();
+    machine.memRead32 = addr => map[addr >>> 2];
+    const { cpu: realCpu } = include('enge:psx:cpu', shared);
+    cpu = machine.cpu = cpuOf({
       lwl: realCpu.lwl, lwr: realCpu.lwr,
       setCtrl: (reg, value) => cpu.writes.push([reg, value]),
       rfe: () => cpu.writes.push(['rfe']),
       writes: [],
-    };
-    ({ getCacheEntry: globalThis.getCacheEntry } = include('enge:psx:rec'));
-    // compiled RAM blocks check the SMC guard through these window globals
-    globalThis.fastCache = window.fastCache;
-    globalThis.invalidateCache = window.invalidateCache;
-  });
-
-  after(async () => {
-    restoreWindow();
-    for (const name of globalNames) {
-      if (savedGlobals[name] === undefined) { delete globalThis[name]; }
-      else { globalThis[name] = savedGlobals[name]; }
-    }
+    });
+    ({ getCacheEntry } = include('enge:psx:rec', shared));
   });
 
   describe('JALR', () => {

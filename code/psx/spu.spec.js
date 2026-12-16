@@ -1,16 +1,11 @@
 mdlr('[test]enge:psx:spu', ({ include, test }) => {
 
-  const { describe, it, xit, expect, beforeEach, before, after } = test;
-
-  const { stubWindow } = include('enge:psx:test-window');
-  let restoreWindow;
+  const { describe, it, xit, expect, beforeEach } = test;
+  const { schedulerOf, cpuOf } = include('enge:psx:test-parts');
 
   // Ported from ps1-tests spu/memory-transfer
   // (https://github.com/JaCzekanski/ps1-tests, MIT). Only the 7 cases listed as
   // passing in its psx.log, captured on real hardware, are included.
-
-  const globalNames = ['psx', 'cpu', 'spu', 'map16', 'abort', 'hex', 'clearCodeCache'];
-  const savedGlobals = {};
 
   const SPU_TRANSFER_ADDRESS = 0x1da6;
   const SPU_FIFO = 0x1da8;
@@ -28,7 +23,7 @@ mdlr('[test]enge:psx:spu', ({ include, test }) => {
 
   const createScheduler = () => {
     const events = [];
-    const psx = {
+    const psx = schedulerOf({
       clock: 0,
       addEvent: (clocks, cb) => {
         const event = { active: false, clock: psx.clock + clocks, start: psx.clock, cb };
@@ -50,11 +45,11 @@ mdlr('[test]enge:psx:spu', ({ include, test }) => {
         }
         return psx.clock - start;
       },
-    };
+    });
     return psx;
   };
 
-  let spu, dma;
+  let psx, spu, dma, map16;
 
   /** @param {number} addr - An SPU register's address */
   const read16 = addr => spu.getInt16(addr) & 0xffff;
@@ -120,29 +115,15 @@ mdlr('[test]enge:psx:spu', ({ include, test }) => {
    */
   const dmaWrite = (spuAddress, ramAddress, size, blockSize) => spuDma(TransferMode.DMAWrite, spuAddress, ramAddress, size, 0x01000201, blockSize);
 
-  before(async () => {
-    for (const name of globalNames) { savedGlobals[name] = globalThis[name]; }
-    restoreWindow = stubWindow({ location: { search: '' } });
-    globalThis.clearCodeCache = () => {};
-    globalThis.abort = message => { throw new Error(`abort: ${message}`); };
-    globalThis.hex = (value, length) => (value >>> 0).toString(16).padStart(length || 8, '0');
-  });
-
-  after(async () => {
-    restoreWindow();
-    for (const name of globalNames) {
-      if (savedGlobals[name] === undefined) { delete globalThis[name]; }
-      else { globalThis[name] = savedGlobals[name]; }
-    }
-  });
-
   beforeEach(async () => {
-    globalThis.psx = createScheduler();
-    globalThis.cpu = { istat: 0 };
-    globalThis.map16 = new Int16Array(1024 * 1024);
-    ({ spu } = include('enge:psx:spu'));
-    globalThis.spu = spu;
-    ({ dma } = include('enge:psx:dma'));
+    const { machine } = include('enge:psx:state');
+    const shared = { 'enge:psx:state': { machine } };
+    psx = machine.psx = createScheduler();
+    machine.cpu = cpuOf();
+    map16 = machine.map16;
+    ({ spu } = include('enge:psx:spu', shared));
+    machine.spu = spu;
+    ({ dma } = include('enge:psx:dma', shared));
     dma.wr32(DPCR, 0x00080000); // SPU master enable
   });
 

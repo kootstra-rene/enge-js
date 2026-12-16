@@ -1,14 +1,11 @@
 mdlr('[test]enge:psx:stall', ({ include, test }) => {
 
   const { describe, it, expect, before, after } = test;
-  const { stubWindow, setSearch } = include('enge:psx:test-window');
-
-  const globalNames = ['psx', 'cpu', 'gpu', 'map', 'renderer', 'context', 'abort', 'hex', 'trace', 'calls',
-    'getCacheEntry', 'memRead8', 'memRead16', 'memRead32', 'memWrite8', 'memWrite16', 'memWrite32',
-    'fastCache', 'invalidateCache', 'codeWords', 'invalidateCodeWord', 'stallReport'];
-  const savedGlobals = {};
+  const { schedulerOf, cpuOf, rendererOf } = include('enge:psx:test-parts');
+  const { machine } = include('enge:psx:state');
+  const shared = { 'enge:psx:state': { machine } };
+  const { map } = machine;
   const savedWarn = console.warn;
-  let restoreWindow;
 
   const T0 = 8, T1 = 9;
   const LUI = (rt, imm) => ((0x0f << 26) | (rt << 16) | (imm & 0xffff)) >>> 0;
@@ -17,7 +14,7 @@ mdlr('[test]enge:psx:stall', ({ include, test }) => {
   const BEQ = (rs, rt, off) => ((0x04 << 26) | (rs << 21) | (rt << 16) | (off & 0xffff)) >>> 0;
   const NOP = 0;
 
-  let stall, reads32, warnings, read32;
+  let psx, cpu, getCacheEntry, stall, reads32, warnings, read32;
 
   // Runs `frames` animation frames of `perFrame` blocks each, like mainLoop.
   const runFrames = (pc, frames, perFrame = 20) => {
@@ -32,42 +29,26 @@ mdlr('[test]enge:psx:stall', ({ include, test }) => {
   };
 
   before(async () => {
-    for (const name of globalNames) { savedGlobals[name] = globalThis[name]; }
-    restoreWindow = stubWindow({ location: { href: '', search: '' } });
-    setSearch('?debug-stall');
-    globalThis.abort = message => { throw new Error(`abort: ${message}`); };
-    // same as hex() in code/utils.js: keeps only the last `length` digits
-    globalThis.hex = (value, length) => ('00000000' + (value >>> 0).toString(16)).substr(-(length || 8));
-    globalThis.trace = () => {};
-    globalThis.calls = 0;
-    globalThis.psx = { clock: 0, addEvent: () => ({}), setEvent: () => {} };
-    globalThis.renderer = { fpsRenderCounter: 0, fpsCounter: 0 };
-    globalThis.context = { counter: 0 };
-    globalThis.gpu = { status: 0x14802000 };
-    globalThis.cpu = { gpr: new Int32Array(32), dr: 0, dv: 0, sr: 0, cause: 0, epc: 0, istat: 0, imask: 0, pc: 0 };
-    globalThis.map = new Int32Array(0x02000000 >> 2);
+    machine.params = new URLSearchParams('?debug-stall');
+    psx = machine.psx = schedulerOf();
+    machine.renderer = rendererOf();
+    machine.gpu = { status: 0x14802000 };
+    cpu = machine.cpu = cpuOf();
     reads32 = 0;
     // GPUSTAT reads back 0, so the loop below never ends
-    globalThis.memRead32 = read32 = addr => { ++reads32; return addr === 0x01801814 ? 0 : map[(addr & 0x001fffff) >>> 2]; };
-    globalThis.memWrite32 = (addr, data) => { map[(addr & 0x001fffff) >>> 2] = data; };
-    for (const name of ['memRead8', 'memRead16', 'memWrite8', 'memWrite16']) { globalThis[name] = () => 0; }
+    machine.memRead32 = read32 = addr => { ++reads32; return addr === 0x01801814 ? 0 : map[(addr & 0x001fffff) >>> 2]; };
+    machine.memWrite32 = (addr, data) => { map[(addr & 0x001fffff) >>> 2] = data; };
+    for (const name of ['memRead8', 'memRead16', 'memWrite8', 'memWrite16']) { machine[name] = () => 0; }
 
-    ({ getCacheEntry: globalThis.getCacheEntry } = include('enge:psx:rec'));
-    for (const name of ['fastCache', 'invalidateCache', 'codeWords', 'invalidateCodeWord']) {
-      if (window[name]) { globalThis[name] = window[name]; }
-    }
-    ({ stall } = include('enge:psx:stall'));
+    Object.assign(machine, include('enge:psx:rec', shared));
+    ({ getCacheEntry } = machine);
+    ({ stall } = include('enge:psx:stall', shared));
     warnings = [];
     console.warn = (...args) => warnings.push(args.join(' '));
   });
 
   after(async () => {
     console.warn = savedWarn;
-    restoreWindow();
-    for (const name of globalNames) {
-      if (savedGlobals[name] === undefined) { delete globalThis[name]; }
-      else { globalThis[name] = savedGlobals[name]; }
-    }
   });
 
   describe('disassembler', () => {
@@ -113,7 +94,7 @@ mdlr('[test]enge:psx:stall', ({ include, test }) => {
       warnings = [];
       runFrames(0x1000, 200);
 
-      const report = window.stallReport || '';
+      const report = stall.report();
       expect(warnings.length > 0).to.eql(true);
       expect(report.includes('0x1f801814  32  GPUSTAT/GP1')).to.eql(true);
       expect(report.includes('lw t1, 0x1814(t0)  ; [0x1f801814] GPUSTAT/GP1')).to.eql(true);
@@ -128,19 +109,19 @@ mdlr('[test]enge:psx:stall', ({ include, test }) => {
       warnings = [];
       stall.capture();
       for (let f = 0; f < 30; ++f) {
-        for (let i = 0; i < 30; ++i) { memRead32(0x3000 + 4 * i); }
-        if (f === 0) { memRead32(0x01801dac); }
+        for (let i = 0; i < 30; ++i) { machine.memRead32(0x3000 + 4 * i); }
+        if (f === 0) { machine.memRead32(0x01801dac); }
         stall.block(getCacheEntry(0x1000));
         stall.endFrame();
       }
-      const report = window.stallReport || '';
+      const report = stall.report();
       expect(report.includes('0x1f801dac  32  SPU_XFER_CTRL             0.03')).to.eql(true);
     });
 
     it('should restore the memory accessors after the report', async () => {
       const before = reads32;
-      runFrames(0x1000, 1, 1);
-      expect(memRead32 === read32).to.eql(true);
+      runFrames(0x1000, 1, 2); // the first run compiles the block again
+      expect(machine.memRead32 === read32).to.eql(true);
       expect(reads32 > before).to.eql(true); // still the original function underneath
     });
 
@@ -190,16 +171,15 @@ mdlr('[test]enge:psx:stall', ({ include, test }) => {
       warnings = [];
       expect(stall.capture().startsWith('capturing')).to.eql(true);
       runFrames(0x20000, 30, 60);
-      const report = window.stallReport || '';
+      const report = stall.report();
       expect(report.includes('[STALL] captured on request: 60 block(s) ran in 30 frames')).to.eql(true);
       expect(report.includes('block 0x80020000')).to.eql(true);
-      expect(memRead32 === read32).to.eql(true);
+      expect(machine.memRead32 === read32).to.eql(true);
     });
 
     it('should watch larger loops with ?debug-stall=N', async () => {
-      setSearch('?debug-stall=100');
-      const { stall: wide } = include('enge:psx:stall');
-      setSearch('?debug-stall');
+      machine.params = new URLSearchParams('?debug-stall=100');
+      const { stall: wide } = include('enge:psx:stall', shared);
       bigLoop();
       warnings = [];
       let entry = getCacheEntry(0x20000);
@@ -208,7 +188,7 @@ mdlr('[test]enge:psx:stall', ({ include, test }) => {
         wide.endFrame();
       }
       expect({ limit: wide.status().maxBlocks, reported: warnings.length > 0 }).to.eql({ limit: 100, reported: true });
-      expect((window.stallReport || '').includes('running the same 60 block(s)')).to.eql(true);
+      expect(wide.report().includes('running the same 60 block(s)')).to.eql(true);
     });
 
   });

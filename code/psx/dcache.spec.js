@@ -574,7 +574,6 @@ mdlr('[test]enge:psx:dcache', ({ include, test }) => {
   });
   after(async () => {
     if (m) m.call(p.dcache_set_biu, BIU_NORMAL);
-    m?.dispose();
   });
 
   /**

@@ -1,17 +1,14 @@
 mdlr('[test]enge:psx:rtc', ({ include, test }) => {
 
-  const { describe, it, expect, beforeEach, before, after } = test;
+  const { describe, it, expect, beforeEach } = test;
+  const { schedulerOf } = include('enge:psx:test-parts');
 
   // Expected behaviour comes from ps1-tests timers/psx.log, captured on real
   // hardware (https://github.com/JaCzekanski/ps1-tests, MIT). The hardware
   // numbers include ~11 cycles of read overhead (1000 cycles reads as 1011);
   // the emulator has none, so rates are compared, not raw samples.
 
-  const PSX_SPEED = 44100 * 768;
   const LINE = 3413 * 7 / 11; // NTSC scanline in CPU cycles
-
-  const globalNames = ['psx', 'cpu', 'gpu', 'PSX_SPEED'];
-  const savedGlobals = {};
 
   // gpu stub: display area and dot clock as gpu.js provides them
   const widths = [10, 7, 8, 7, 5, 7, 4, 7];
@@ -27,7 +24,7 @@ mdlr('[test]enge:psx:rtc', ({ include, test }) => {
   // scheduler stub that fires events in clock order the way core.js does
   const createScheduler = () => {
     const events = [];
-    const psx = {
+    const psx = schedulerOf({
       clock: 0,
       addEvent: (clocks, cb) => {
         const event = { cb, active: true, start: psx.clock, clock: psx.clock + clocks };
@@ -50,11 +47,11 @@ mdlr('[test]enge:psx:rtc', ({ include, test }) => {
         psx.clock = end;
       },
       nextLine: () => psx.advance(events[0].clock - psx.clock), // first event is the scanline
-    };
+    });
     return psx;
   };
 
-  let psx, rtc;
+  let psx, cpu, gpu, rtc;
 
   const MODE = [0x1104, 0x1114, 0x1124];
   const VALUE = [0x1100, 0x1110, 0x1120];
@@ -77,23 +74,14 @@ mdlr('[test]enge:psx:rtc', ({ include, test }) => {
 
   const lines = n => { for (let i = 0; i < n; ++i) { psx.nextLine(); } };
 
-  before(async () => {
-    for (const name of globalNames) { savedGlobals[name] = globalThis[name]; }
-    globalThis.PSX_SPEED = PSX_SPEED;
-  });
-
-  after(async () => {
-    for (const name of globalNames) {
-      if (savedGlobals[name] === undefined) { delete globalThis[name]; }
-      else { globalThis[name] = savedGlobals[name]; }
-    }
-  });
-
   beforeEach(async () => {
-    psx = globalThis.psx = createScheduler();
-    ({ cpu: globalThis.cpu } = include('enge:psx:cpu'));
-    globalThis.gpu = createGpu();
-    ({ rtc } = include('enge:psx:rtc'));
+    const { machine } = include('enge:psx:state');
+    const shared = { 'enge:psx:state': { machine } };
+    psx = machine.psx = createScheduler();
+    ({ cpu } = include('enge:psx:cpu', shared));
+    gpu = createGpu();
+    Object.assign(machine, { cpu, gpu });
+    ({ rtc } = include('enge:psx:rtc', shared));
     psx.nextLine(); // establish the first scanline
     lines(20);      // move into the visible area
   });

@@ -1,6 +1,9 @@
 mdlr('enge:psx:rec', ({ include }) => {
 
-  include('[decl]enge:psx');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { psx, gte, map, renderer, context, codeWords } = machine;
+  const { hex } = include('enge:hex');
 
   /**
    * @typedef {object} PendingLoad - a load whose register write waits one instruction
@@ -101,13 +104,13 @@ mdlr('enge:psx:rec', ({ include }) => {
   // PGXP hooks are only generated when the pgxp module is loaded and enabled
   // (?pgxp in the URL); otherwise the compiled code is unchanged.
   /** @returns {boolean} */
-  const pgxpOn = () => typeof pgxp !== 'undefined' && pgxp.enabled;
+  const pgxpOn = () => !!machine.pgxp?.enabled;
   // ?pgxp=cpu: ALU instructions carry fractions too (see PGXP_ALU below)
   /** @returns {boolean} */
-  const pgxpCpu = () => pgxpOn() && pgxp.cpu;
+  const pgxpCpu = () => pgxpOn() && machine.pgxp.cpu;
   // ?debug-pgxp: stores also report their kind and instruction address
   /** @returns {boolean} */
-  const pgxpDebug = () => pgxpOn() && pgxp.debug;
+  const pgxpDebug = () => pgxpOn() && machine.pgxp.debug;
   // word containing a masked address, like wordOf() in pgxp.js
   const pgxpWord = (a) => `(${a} < 0x00800000 ? map[(${a} & 0x001fffff) >>> 2] : map[${a} >>> 2])`;
   const pgxpNote = (kind, a) => pgxpDebug() ? `\npgxp.noteStore(${kind}, ${a}, 0x${hex(state.pc)});` : '';
@@ -133,6 +136,12 @@ mdlr('enge:psx:rec', ({ include }) => {
     return '';
   };
 
+  // Compiled code is made with `new Function`, which sees nothing of this module: the parts of the
+  // machine it reads are its parameters, as they are when the block is compiled (see recompile).
+  const LINKS = ['cpu', 'cpuException', 'gte', 'map', 'trace', 'pgxp', 'pgxpMemFrac', 'pgxpGprFrac',
+    'memRead8', 'memRead16', 'memRead32', 'memWrite8', 'memWrite16', 'memWrite32'];
+  const counter = { calls: 0 }; // blocks run, for the log of a page opened from disk
+
   /**
    * @param {number} pc - address of the block
    * @param {string} code - compiled code of the block's body
@@ -141,7 +150,7 @@ mdlr('enge:psx:rec', ({ include }) => {
    */
   const createFunction = (pc, code, jumps) => {
     const lines = [
-      "  return function $" + hex(pc).toUpperCase() + "(psx) { ++calls;\n    " + code.replace(/[\r\n]/g, '\n    ') + "\n  }"
+      "  return function $" + hex(pc).toUpperCase() + "(psx) { ++counter.calls;\n    " + code.replace(/[\r\n]/g, '\n    ') + "\n  }"
     ];
     lines.unshift('');
 
@@ -149,9 +158,8 @@ mdlr('enge:psx:rec', ({ include }) => {
     points.forEach(addr => {
       lines.unshift(`  const _${hex(addr)} = getCacheEntry(0x${hex(addr)});`);
     });
-    lines.unshift(`'use strict;'`);
-    var generator = new Function(lines.join('\n'));
-    return generator();
+    const generator = new Function('counter', 'getCacheEntry', ...LINKS, lines.join('\n'));
+    return generator(counter, getCacheEntry, ...LINKS.map(name => machine[name]));
   }
 
   /** @type {Object<string, InstructionCompiler>} */
@@ -586,7 +594,7 @@ mdlr('enge:psx:rec', ({ include }) => {
       return code;
     },
     'invalid': (rec, opc) => {
-      abort('invalid instruction');
+      machine.abort('invalid instruction');
     }
   }
   // PGXP: LH/LHU through a temporary address; the fraction of that half of
@@ -862,7 +870,6 @@ mdlr('enge:psx:rec', ({ include }) => {
   const RAM_SIZE = 0x00200000;
   const CODE_LINE_SHIFT = 8;
   const CODE_LINE_SIZE = 1 << CODE_LINE_SHIFT;
-  const codeWords = new Uint8Array(RAM_SIZE >>> 2);
   /** @type {CacheEntry[][]} */
   const lineBlocks = new Array(RAM_SIZE >>> CODE_LINE_SHIFT);
   for (let i = 0; i < lineBlocks.length; ++i) { lineBlocks[i] = []; }
@@ -1011,7 +1018,6 @@ mdlr('enge:psx:rec', ({ include }) => {
   };
 
   const cyclesPerTrace = 33868800;
-  const local = window.location.href.indexOf('file://') === 0;
   let prevCounter = 0;
   let prevFpsCounter = 0;
   let prevFpsRenderCounter = 0;
@@ -1020,31 +1026,22 @@ mdlr('enge:psx:rec', ({ include }) => {
     const renderCounter = renderer.fpsRenderCounter - prevFpsRenderCounter;
     prevFpsRenderCounter = renderer.fpsRenderCounter;
 
-    if (local) { console.log(`${calls} ${(cyclesPerTrace / calls).toFixed(1)} ${clears} rec:${recompiles} inv:${invalidations} ${context.counter - prevCounter}/${renderer.fpsCounter - prevFpsCounter}/${renderCounter}`); }
+    if (machine.logCompiler) { console.log(`${counter.calls} ${(cyclesPerTrace / counter.calls).toFixed(1)} ${clears} rec:${recompiles} inv:${invalidations} ${context.counter - prevCounter}/${renderer.fpsCounter - prevFpsCounter}/${renderCounter}`); }
     psx.setEvent(self, cyclesPerTrace);
     prevCounter = context.counter;
     prevFpsCounter = renderer.fpsCounter;
     clears = 0;
     recompiles = 0;
     invalidations = 0;
-    calls = 0;
+    counter.calls = 0;
   });
 
-  window.calls = 0;
-  window.vector = null;
-  window.codeWords = codeWords;
-  window.invalidateCodeWord = invalidateCodeWord;
-  window.cached = cached;
+  // Every block is compiled again when it runs next, with the parts the machine has by then: for who
+  // puts another accessor in the machine (the stall report).
+  const recompile = () => {
+    for (const entry of cached.values()) { entry.code = lazyCompile; }
+  };
 
-  window.resetCacheEntry = entry => {
-    if (entry.end) { unregisterBlock(entry); }
-    entry.code = lazyCompile;
-    return entry;
-  }
-
-  return {
-    getCacheEntry,
-    clearCodeCache,
-  }
+  return { getCacheEntry, clearCodeCache, invalidateCodeWord, recompile };
 
 })

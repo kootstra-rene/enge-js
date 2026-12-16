@@ -87,7 +87,6 @@ mdlr('[test]enge:psx:load-timings', ({ include, test }) => {
   });
   after(async () => {
     if (m) entryDelay.forEach((v, i) => m.write32(DEV2_DELAY + 4 * i, v));
-    m?.dispose();
   });
 
   const call = (fn, a = 0, b = 0, skew = 0) => m.call(p[fn], a >> 0, b >> 0, skew).v0;

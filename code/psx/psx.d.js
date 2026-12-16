@@ -17,6 +17,20 @@ mdlr('[decl]enge:psx', () => {
    */
 
   /**
+   * @typedef {object} Scheduler - the machine's clock and its events (`psx` of `enge:psx:core`)
+   * @property {number} clock - cycles so far
+   * @property {number} eventClock - when the next event is due
+   * @property {(clocks: number, cb: (self: PsxEvent, clock: number) => void) => PsxEvent} addEvent - runs it after that many cycles
+   * @property {(event: PsxEvent, clocks: number) => PsxEvent} updateEvent - again, counted from when it was due
+   * @property {(event: PsxEvent, clocks: number) => PsxEvent} setEvent - again, counted from now
+   * @property {(event: PsxEvent) => PsxEvent | undefined} unsetEvent - not any more
+   * @property {(event: PsxEvent) => number} eventCycles - how long ago it was set
+   * @property {(entry: CacheEntry) => CacheEntry} handleEvents - runs what is due, and gives the block to go on with
+   * @property {() => object} getState - for a save state
+   * @property {(state: object) => void} setState
+   */
+
+  /**
    * One block of code, by the address it starts at (`getCacheEntry` of `enge:psx:rec`).
    * @typedef {object} CacheEntry
    * @property {number} pc - Address of the block's first instruction
@@ -27,7 +41,7 @@ mdlr('[decl]enge:psx', () => {
 
   /**
    * Runs a block and gives the entry to run next.
-   * @typedef {(this: CacheEntry, psx: typeof globalThis.psx) => CacheEntry} BlockCode
+   * @typedef {(this: CacheEntry, psx: Scheduler) => CacheEntry} BlockCode
    */
 
   /**
