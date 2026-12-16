@@ -23,9 +23,12 @@ build_bundle() {
   rm -rf "$temp_dir"
 }
 
-build_bundle 'unit/enge:page:webgl2' docs/index-webgl2.js
-build_bundle 'unit/enge:page:webgl' docs/index.js
-
-build_bundle 'unit/enge:page:webgpu' docs/index-webgpu.js
-
-build_bundle 'web/enge:webgl2-app' docs/enge-webgl2-app.js
+# What is built, and into which file, is in build.json: the code editor's ⚒ builds from it too.
+node -e '
+  for (const [file, id] of Object.entries(JSON.parse(require("fs").readFileSync("build.json", "utf8")))) {
+    const [, plugin, name] = /^\[([a-z]+)\](.+)$/.exec(id) ?? [, "unit", id];
+    console.log(`${plugin}/${name} ${file}`);
+  }
+' | while read -r unit output; do
+  build_bundle "$unit" "$output"
+done
