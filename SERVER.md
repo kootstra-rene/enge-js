@@ -82,9 +82,9 @@ The monitor's `endpoints.json` holds the folders:
 
 Relative paths are from the folder the monitor runs in. The endpoint restarts when you save the file. `collection/` and `cloud-data/` are ignored by git.
 
-Then open https://localhost/app/web/enge:webgl2-app. The page and its Content-Security-Policy come from the monitor, with the exceptions in its `csp.json`.
+Then open https://localhost/app/web/enge:webgl2-app. The page and its Content-Security-Policy come from the monitor, with the exceptions in its `csp.json`. The `csp.json` here is the same exception for [the editor without a monitor](https://github.com/kootstra-rene/mdlr-dev/blob/main/docs/browser-editor.md), which reads it from the folder it opens.
 
-The emulator looks for the server on `/enge`, set by `serverBase` in `code/psx/index.js`, so keep that prefix in `endpoints.json`.
+The emulator looks for the server on `/enge`, set by `serverBase` in `code/psx/index.js`, so keep that prefix in `endpoints.json`. It asks first whether there is one (`code/server-presence.js`): without it the Network menu says so, and you open a BIOS and games from your own files.
 
 ### Other devices
 

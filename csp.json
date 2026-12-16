@@ -1,0 +1,6 @@
+{
+  "[web]enge:webgl2-app": {
+    "script-src": ["'unsafe-eval'"],
+    "script-src-elem": ["data:"]
+  }
+}
