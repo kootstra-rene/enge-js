@@ -55,6 +55,67 @@ mdlr('enge:tools:mds', ({ include }) => {
   }
 
   /**
+   * @param {Uint8Array} bytes
+   * @param {DataView} dv - the same bytes
+   * @param {number} to - where the track's block starts
+   * @returns {MdsTrack}
+   */
+  function parseTrack(bytes, dv, to) {
+    const point = bytes[to + 4];
+    const extraOffset = dv.getUint32(to + 12, true);
+    const footerOffset = dv.getUint32(to + 52, true);
+    const fileCount = dv.getUint32(to + 48, true);
+    if (fileCount > 1) { throw new Error(`track ${point}: split image files are not supported`); }
+
+    let filename = null;
+    if (footerOffset) {
+      const filenameOffset = dv.getUint32(footerOffset + 0, true);
+      const wide = dv.getUint32(footerOffset + 4, true) !== 0;
+      filename = readString(bytes, filenameOffset, wide);
+    }
+
+    const subchannel = bytes[to + 1];
+    const sectorSize = dv.getUint16(to + 16, true);
+    return {
+      number: point,
+      mode: bytes[to + 0] & 0x0F,
+      control: bytes[to + 2] & 0x0F,
+      sectorSize,
+      subchannelSize: subchannel ? 96 : 0,
+      startSector: dv.getUint32(to + 36, true),
+      startOffset: Number(dv.getBigUint64(to + 40, true)),
+      pregap: extraOffset ? dv.getUint32(extraOffset + 0, true) : 0,
+      length: extraOffset ? dv.getUint32(extraOffset + 4, true) : 0,
+      filename,
+    };
+  }
+
+  /**
+   * @param {Uint8Array} bytes
+   * @param {DataView} dv - the same bytes
+   * @param {number} so - where the session's block starts
+   * @returns {MdsSession}
+   */
+  function parseSession(bytes, dv, so) {
+    const tracks = [];
+    const blockCount = bytes[so + 10];
+    const tracksOffset = dv.getUint32(so + 20, true);
+    for (let b = 0; b < blockCount; b++) {
+      const to = tracksOffset + b * 80;
+      const point = bytes[to + 4];
+      if (point < 1 || point > 99) { continue; } // skip A0/A1/A2 lead-in entries
+      tracks.push(parseTrack(bytes, dv, to));
+    }
+    tracks.sort((a, b) => a.number - b.number);
+    return {
+      number: dv.getUint16(so + 8, true),
+      start: dv.getInt32(so + 0, true),
+      end: dv.getInt32(so + 4, true),
+      tracks,
+    };
+  }
+
+  /**
    * Parses an MDS descriptor and returns its sessions and tracks
    * @param {Uint8Array|ArrayBuffer} data - the MDS file
    */
@@ -70,53 +131,7 @@ mdlr('enge:tools:mds', ({ include }) => {
 
     const sessionCount = dv.getUint16(0x14, true);
     const sessionsOffset = dv.getUint32(0x50, true);
-    const sessions = [];
-    for (let s = 0; s < sessionCount; s++) {
-      const so = sessionsOffset + s * 24;
-      /** @type {MdsSession} */
-      const session = {
-        number: dv.getUint16(so + 8, true),
-        start: dv.getInt32(so + 0, true),
-        end: dv.getInt32(so + 4, true),
-        tracks: [],
-      };
-      const blockCount = bytes[so + 10];
-      const tracksOffset = dv.getUint32(so + 20, true);
-      for (let b = 0; b < blockCount; b++) {
-        const to = tracksOffset + b * 80;
-        const point = bytes[to + 4];
-        if (point < 1 || point > 99) { continue; } // skip A0/A1/A2 lead-in entries
-
-        const extraOffset = dv.getUint32(to + 12, true);
-        const footerOffset = dv.getUint32(to + 52, true);
-        const fileCount = dv.getUint32(to + 48, true);
-        if (fileCount > 1) { throw new Error(`track ${point}: split image files are not supported`); }
-
-        let filename = null;
-        if (footerOffset) {
-          const filenameOffset = dv.getUint32(footerOffset + 0, true);
-          const wide = dv.getUint32(footerOffset + 4, true) !== 0;
-          filename = readString(bytes, filenameOffset, wide);
-        }
-
-        const subchannel = bytes[to + 1];
-        const sectorSize = dv.getUint16(to + 16, true);
-        session.tracks.push({
-          number: point,
-          mode: bytes[to + 0] & 0x0F,
-          control: bytes[to + 2] & 0x0F,
-          sectorSize,
-          subchannelSize: subchannel ? 96 : 0,
-          startSector: dv.getUint32(to + 36, true),
-          startOffset: Number(dv.getBigUint64(to + 40, true)),
-          pregap: extraOffset ? dv.getUint32(extraOffset + 0, true) : 0,
-          length: extraOffset ? dv.getUint32(extraOffset + 4, true) : 0,
-          filename,
-        });
-      }
-      session.tracks.sort((a, b) => a.number - b.number);
-      sessions.push(session);
-    }
+    const sessions = Array.from({ length: sessionCount }, (_, s) => parseSession(bytes, dv, sessionsOffset + s * 24));
     return { version, mediumType, sessions };
   }
 

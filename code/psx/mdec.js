@@ -1,6 +1,11 @@
 mdlr('enge:psx:mdec', ({ include }) => {
 
-  const mdecDebug = new URLSearchParams(window.location.search).has('debug-mdec');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { PSX_SPEED, psx, map, map8, map16 } = machine;
+  const { hex } = include('enge:hex');
+
+  const mdecDebug = machine.params.has('debug-mdec');
   const mdecLog = (...args) => {
     if (mdecDebug) { console.debug('[MDEC]', ...args); }
   };
@@ -308,7 +313,7 @@ mdlr('enge:psx:mdec', ({ include }) => {
 
         case 0x2:
           iqtab_init(addr, transferSize << 2);
-          if (mdc.r1820 !== 0x40000001) { return abort(); }
+          if (mdc.r1820 !== 0x40000001) { return machine.abort(); }
           break;
 
         case 0x3:
@@ -327,7 +332,7 @@ mdlr('enge:psx:mdec', ({ include }) => {
 
       addr = addr & 0x001fffff;
       const numberOfWords = (blck >>> 16) * (blck & 0xffff);
-      clearCodeCache(addr, numberOfWords << 2);
+      machine.clearCodeCache(addr, numberOfWords << 2);
 
       const blocks = mdc.blocks;
       const rgb = mdc.rgb;
@@ -389,7 +394,7 @@ mdlr('enge:psx:mdec', ({ include }) => {
 
     event: null,
     complete: (self, clock) => {
-      dma.completeDMA1({});
+      machine.dma.completeDMA1({});
       psx.unsetEvent(self);
     }
   }

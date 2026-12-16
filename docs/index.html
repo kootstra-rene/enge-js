@@ -251,16 +251,11 @@
 		</div>
 	</div>
 
-	<!-- <script type="text/javascript" src="https://localhost/bundle/unit/enge:psx:webgl"></script> -->
+	<!-- <script type="text/javascript" src="https://localhost/bundle/unit/enge:page:webgl"></script> -->
 <script type="text/javascript" src="index.js?v=20261008-known-working"></script>
 <script>
-window.addEventListener('load', () => {
-  if (typeof window.init !== 'function') {
-    console.error('eNGE startup failed: init() was not exported by index.js');
-    return;
-  }
-  window.init();
-});
+// index.js starts by itself; one built before it did exports init() to be called here
+window.addEventListener('load', () => window.init?.());
 </script>
 
 </body>

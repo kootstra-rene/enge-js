@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:gpu-timing', ({ include, test }) => {
 
-  const { describe, it, expect, before, after } = test;
+  const { describe, it, expect, before } = test;
 
   // GPU DMA paced by the drawing time. The GPU takes words from its 16-word
   // FIFO only as it draws, so a linked-list DMA to it ends (and raises its
@@ -44,7 +44,6 @@ mdlr('[test]enge:psx:gpu-timing', ({ include, test }) => {
     result = { dmaCycles, stat, idleAfter };
   });
 
-  after(async () => { m?.dispose(); });
 
   describe('linked-list DMA to the GPU', () => {
 

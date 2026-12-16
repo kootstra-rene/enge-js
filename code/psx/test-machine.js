@@ -9,11 +9,9 @@ mdlr('enge:psx:test-machine', ({ include }) => {
   //           addu  $v0, $a0, $a1
   //   `);
   //   m.call(labels.add, 1, 2).v0  // 3
-  //   m.dispose();
   //
-  // The modules talk through globals (psx, cpu, gpu, map, ...), so only one
-  // machine can exist at a time. createMachine() saves every global it or the
-  // modules touch and dispose() puts them back.
+  // A machine has its own state (enge:psx:state), so several can run beside
+  // each other.
   //
   // Exceptions: reaching the exception vector (80h, or the debug vector 40h)
   // calls m.onException with { from, cause, epc, sr, badvaddr }, records it in m.exceptions and returns from
@@ -33,7 +31,6 @@ mdlr('enge:psx:test-machine', ({ include }) => {
    * @property {TestRenderer} [renderer] - the renderer to use instead of a new stub
    */
 
-  const PSX_SPEED = 44100 * 768;
   const RETURN = 0x80000ff0;   // `call` returns here
   const IDLE = 0x80000f00;     // `idle` spins here, 16 cycles per pass
   const STACK = 0x801ffff0;
@@ -91,106 +88,21 @@ mdlr('enge:psx:test-machine', ({ include }) => {
     };
   };
 
-  class AudioContextStub {
-    constructor() { this.sampleRate = 44100; this.currentTime = 0; this.state = 'running'; this.destination = {}; }
-    createGain() { return { connect: noop, gain: { value: 1, setValueAtTime: noop } }; }
-    createScriptProcessor() { return { connect: noop, disconnect: noop }; }
-    resume() { return Promise.resolve(); }
-  }
-
-  const element = () => ({
-    style: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
-    addEventListener: noop, removeEventListener: noop,
-  });
-
-  let active = null;
-
   /** @param {MachineOptions} [options] - how to build the machine */
   const createMachine = (options = {}) => {
-    if (active) { active.dispose(); }
+    const { machine } = include('enge:psx:state');
 
-    // --- save the globals -------------------------------------------------
-    const saved = new Map();
-    for (const name of Object.getOwnPropertyNames(globalThis)) {
-      saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    }
-    const restore = () => {
-      for (const name of Object.getOwnPropertyNames(globalThis)) {
-        if (!saved.has(name)) {
-          try { delete globalThis[name]; } catch { /* non-configurable */ }
-        }
-      }
-      for (const [name, descriptor] of saved) {
-        const current = Object.getOwnPropertyDescriptor(globalThis, name);
-        if (!current || !descriptor.configurable) {
-          if (descriptor.writable && current && current.value !== descriptor.value) { globalThis[name] = descriptor.value; }
-          continue;
-        }
-        if (current.value !== descriptor.value || current.get !== descriptor.get) {
-          Object.defineProperty(globalThis, name, descriptor);
-        }
-      }
-    };
-
-    // --- the browser pieces the modules touch ----------------------------
-    // Without a browser, window is the global object, as it is in one.
-    // A runner may provide a plain window object; keep its properties.
-    if (typeof window === 'undefined' || window !== globalThis) {
-      if (typeof window !== 'undefined') { Object.assign(globalThis, window); }
-      globalThis.window = globalThis;
-    }
-    if (typeof location === 'undefined') {
-      globalThis.location = { href: 'http://localhost/', search: '' };
-    }
-    if (typeof document === 'undefined') {
-      globalThis.document = {
-        title: '', scripts: [], baseURI: 'http://localhost/',
-        addEventListener: noop, createElement: element,
-        getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
-      };
-    }
-    if (typeof localStorage === 'undefined') {
-      const store = new Map();
-      globalThis.localStorage = {
-        getItem: key => (store.has(key) ? store.get(key) : null),
-        setItem: (key, value) => store.set(key, String(value)),
-        removeItem: key => store.delete(key),
-      };
-    }
-    if (typeof window.addEventListener !== 'function') { window.addEventListener = noop; }    globalThis.AudioContext = AudioContextStub;
-    globalThis.AudioWorkletNode = undefined;
-
-    // --- what enge:psx:index and the renderer provide --------------------
     const tty = [];
-    Object.assign(globalThis, {
-      PSX_SPEED,
-      // as enge:utils hex: the low `length` digits (the recompiler relies on it)
-      hex: (value, length) => ('00000000' + (value >>> 0).toString(16)).substr(-(length || 8)),
-      abort: (...args) => { throw new Error(`abort: ${args.join(' ')}`); },
-      context: { timeStamp: 0, realtime: 0, emutime: 0, counter: 0 },
-      // BIOS calls reach trace() at A0h/B0h/C0h; keep putchar output
-      trace: (pc, fn) => {
-        if ((pc === 0xa0 && fn === 0x3c) || (pc === 0xb0 && fn === 0x3d)) { tty.push(cpu.gpr[4] & 0xff); }
-      },
-      renderer: options.renderer || createRenderer(),
-      primitiveId: 0,
-      nextPrimitive: noop,
-    });
+    // BIOS calls reach trace() at A0h/B0h/C0h; keep putchar output
+    machine.trace = (pc, fn) => {
+      if ((pc === 0xa0 && fn === 0x3c) || (pc === 0xb0 && fn === 0x3d)) { tty.push(machine.cpu.gpr[4] & 0xff); }
+    };
+    machine.renderer = options.renderer || createRenderer();
 
-    // --- the emulator, as enge:psx assembles it (no gamepad, no page) -----
-    Object.assign(globalThis, include('enge:psx:core'));
-    Object.assign(globalThis, include('enge:psx:serial'));
-    Object.assign(globalThis, include('enge:psx:cpu'));
-    Object.assign(globalThis, include('enge:psx:cdr'));
-    Object.assign(globalThis, include('enge:psx:mdec'));
-    Object.assign(globalThis, include('enge:psx:gpu'));
-    Object.assign(globalThis, include('enge:psx:gte'));
-    Object.assign(globalThis, include('enge:psx:pgxp'));
-    Object.assign(globalThis, include('enge:psx:mmu'));
-    Object.assign(globalThis, include('enge:psx:rec'));
-    Object.assign(globalThis, include('enge:psx:spu'));
-    Object.assign(globalThis, include('enge:psx:stall'));
-    globalThis.vector = getCacheEntry(0x80);
+    include('enge:psx:machine', { 'enge:psx:state': { machine } });
+
+    const { PSX_SPEED, psx, cpu, ram, getCacheEntry, clearCodeCache } = machine;
+    const vector = machine.vector = getCacheEntry(0x80);
 
     // --- the machine ------------------------------------------------------
     const phys = addr => (addr >>> 0) & 0x01ffffff;
@@ -199,25 +111,23 @@ mdlr('enge:psx:test-machine', ({ include }) => {
     const m = {
       PSX_SPEED,
       RETURN,
-      get psx() { return psx; },
-      get cpu() { return cpu; },
-      get gpu() { return gpu; },
-      get gte() { return gte; },
-      get dma() { return dma; },
-      get spu() { return spu; },
-      get joy() { return joy; },
-      get renderer() { return renderer; },
-      get ram() { return ram; },
+      psx, cpu, ram,
+      gpu: machine.gpu,
+      gte: machine.gte,
+      dma: machine.dma,
+      spu: machine.spu,
+      joy: machine.joy,
+      renderer: machine.renderer,
       get clock() { return psx.clock; },
       tty: () => String.fromCharCode(...tty),
 
       // bus accesses as the CPU makes them (with their access time)
-      read8: addr => memRead8(phys(addr)),
-      read16: addr => memRead16(phys(addr)),
-      read32: addr => memRead32(phys(addr)),
-      write8: (addr, value) => memWrite8(phys(addr), value),
-      write16: (addr, value) => memWrite16(phys(addr), value),
-      write32: (addr, value) => memWrite32(phys(addr), value),
+      read8: addr => machine.memRead8(phys(addr)),
+      read16: addr => machine.memRead16(phys(addr)),
+      read32: addr => machine.memRead32(phys(addr)),
+      write8: (addr, value) => machine.memWrite8(phys(addr), value),
+      write16: (addr, value) => machine.memWrite16(phys(addr), value),
+      write32: (addr, value) => machine.memWrite32(phys(addr), value),
 
       // RAM without side effects or timing
       peek32: addr => ram.getUint32(ramIndex(addr), true),
@@ -256,7 +166,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
           if (entry === vector || entry.pc === 0x40) { entry = exception(entry); }
           if ($.clock > limit) {
             cpu.pc = entry.pc;
-            throw new Error(`run: no return after ${cycles} cycles (pc ${hex(entry.pc)})`);
+            throw new Error(`run: no return after ${cycles} cycles (pc ${entry.pc.toString(16)})`);
           }
         }
         cpu.pc = entry.pc;
@@ -299,11 +209,6 @@ mdlr('enge:psx:test-machine', ({ include }) => {
         }
         return psx.clock - start;
       },
-
-      dispose() {
-        if (active === m) { active = null; }
-        restore();
-      },
     };
 
     const exception = entry => {
@@ -319,7 +224,6 @@ mdlr('enge:psx:test-machine', ({ include }) => {
     m.asm(RETURN, 'ret: b ret\n nop');
     m.asm(IDLE, `idle: ${'nop\n'.repeat(14)} b idle\n nop`);
 
-    active = m;
     return m;
   };
 

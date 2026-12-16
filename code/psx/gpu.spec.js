@@ -1,20 +1,15 @@
 mdlr('[test]enge:psx:gpu', ({ include, test }) => {
 
-  const { describe, it, expect, beforeEach, before, after } = test;
-
-  const { stubWindow } = include('enge:psx:test-window');
-  let restoreWindow;
+  const { describe, it, expect, beforeEach } = test;
+  const { schedulerOf, cpuOf, rendererOf } = include('enge:psx:test-parts');
 
   // Ported from ps1-tests gpu/gp0-e1 and gpu/gpustat
   // (https://github.com/JaCzekanski/ps1-tests, MIT); every case listed here
   // passes on real hardware according to the tests' psx.log.
 
-  const globalNames = ['psx', 'cpu', 'ram', 'renderer', 'nextPrimitive', 'abort', 'hex'];
-  const savedGlobals = {};
-
   const E1_MASK = 0b1000011111111111; // GPUSTAT bits 0-10 and 15
 
-  let gpu;
+  let gpu, psx;
 
   /**
    * @param {number} word - a GP0 command or data word
@@ -48,29 +43,13 @@ mdlr('[test]enge:psx:gpu', ({ include, test }) => {
     gp0(0x00200020); gp0(0x0000ffff);                  // xy3, uv3
   };
 
-  before(async () => {
-    for (const name of globalNames) { savedGlobals[name] = globalThis[name]; }
-    restoreWindow = stubWindow({ location: { search: '' } });
-    globalThis.abort = message => { throw new Error(`abort: ${message}`); };
-    globalThis.hex = (value, length) => (value >>> 0).toString(16).padStart(length || 8, '0');
-    globalThis.renderer = new Proxy({}, { get: () => () => {} });
-    globalThis.nextPrimitive = () => {}; // renderer hook
-  });
-
-  after(async () => {
-    restoreWindow();
-    for (const name of globalNames) {
-      if (savedGlobals[name] === undefined) { delete globalThis[name]; }
-      else { globalThis[name] = savedGlobals[name]; }
-    }
-  });
-
   beforeEach(async () => {
-    globalThis.psx = { clock: 0, addEvent: () => ({}), setEvent: () => {}, unsetEvent: () => {}, updateEvent: () => {} };
-    globalThis.cpu = { istat: 0, raiseIrq(mask) { this.istat |= mask; } };
-    globalThis.ram = new DataView(new ArrayBuffer(2 * 1024 * 1024));
-    ({ gpu } = include('enge:psx:gpu'));
-    globalThis.gpu = gpu;
+    const { machine } = include('enge:psx:state');
+    const shared = { 'enge:psx:state': { machine } };
+    psx = machine.psx = schedulerOf();
+    machine.cpu = cpuOf();
+    machine.renderer = rendererOf();
+    ({ gpu } = include('enge:psx:gpu', shared));
     gp1(0x00000000); // reset, as ResetGraph does
   });
 

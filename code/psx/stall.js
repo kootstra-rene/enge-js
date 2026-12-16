@@ -1,5 +1,9 @@
 mdlr('enge:psx:stall', ({ include }) => {
 
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { psx, cpu, map } = machine;
+
   // ?debug-stall: detects when the CPU keeps running the same few blocks
   // (a wait loop) and prints a report of what the loop does and which
   // memory and hardware registers it reads, with the values it gets back.
@@ -7,16 +11,18 @@ mdlr('enge:psx:stall', ({ include }) => {
   // Detection is per animation frame: the set of executed block addresses
   // is tracked, and when no new block shows up for STABLE_FRAMES frames
   // while the set stays small, the next CAPTURE_FRAMES frames are recorded
-  // with wrapped memRead*/memWrite* globals (recompiled code calls them by
-  // name), and the report is printed to the console once per stall.
+  // with wrapped memRead*/memWrite* accessors (recompiled code holds them, so
+  // it is compiled again when they change), and the report is printed to the
+  // console once per stall.
   //
   // ?debug-stall=N watches loops of up to N blocks (default 48): a game
   // waiting for the CD-ROM often also runs its VSync and CD interrupt
-  // handlers every frame. In DevTools, stallStatus() shows how many blocks
-  // ran in the last frame, and stallCapture() records the next frames and
-  // prints the report whatever the detector thinks (for a hang it misses).
+  // handlers every frame. Two events on the document, sent from DevTools as
+  //   document.dispatchEvent(new Event('enge:stall-status'))
+  // ask for more: `enge:stall-status` logs how many blocks ran in the last
+  // frame, and `enge:stall-capture` records the next frames and prints the
+  // report whatever the detector thinks (for a hang it misses).
 
-  include('[decl]enge:psx');
   /** @typedef {{ entry: CacheEntry, count: number }} BlockCount - a block and how often it ran */
   /**
    * @typedef {object} Access - the accesses to one address with one size
@@ -26,11 +32,12 @@ mdlr('enge:psx:stall', ({ include }) => {
    * @property {Map<number, number>} values - the values seen, with how often each
    */
 
-  const search = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-  const enabled = !!search && search.has('debug-stall');
+  const { params } = machine;
+  /** @type {boolean} */
+  const enabled = params.has('debug-stall');
 
-  const MAX_BLOCKS = (search && parseInt(search.get('debug-stall'), 10) > 0)
-    ? parseInt(search.get('debug-stall'), 10) : 48;
+  const asked = parseInt(params.get('debug-stall'), 10);
+  const MAX_BLOCKS = asked > 0 ? asked : 48;
   const STABLE_FRAMES = 120;   // ~2 seconds at 60 fps
   const CAPTURE_FRAMES = 30;
   const MAX_VALUES = 6;
@@ -118,73 +125,147 @@ mdlr('enge:psx:stall', ({ include }) => {
   const imm16 = (w) => (w << 16) >> 16;
   const shex = (v) => (v < 0 ? '-0x' + (-v).toString(16) : '0x' + v.toString(16));
 
-  // Returns { text, mem } where mem is the base register and offset of a
-  // load/store, so callers can show the effective address.
-  const disasm = (word, pc) => {
-    const w = word >>> 0;
-    const op = w >>> 26, rs = (w >>> 21) & 31, rt = (w >>> 16) & 31, rd = (w >>> 11) & 31;
-    const sa = (w >>> 6) & 31, fn = w & 63, imm = imm16(w);
-    const target = (pc + 4 + imm * 4) >>> 0;
-    const R = (r) => REG[r];
+  const R = (r) => REG[r];
+  // the fields of an instruction word
+  const opOf = (w) => w >>> 26;
+  const rsOf = (w) => (w >>> 21) & 31;
+  const rtOf = (w) => (w >>> 16) & 31;
+  const rdOf = (w) => (w >>> 11) & 31;
+  const fnOf = (w) => w & 63;
 
-    if (w === 0) { return { text: 'nop' }; }
+  /**
+   * @typedef {object} Disassembly - an instruction as the report shows it
+   * @property {string} text
+   * @property {boolean} [jump] - always goes elsewhere
+   * @property {number} [branch] - where it goes to
+   * @property {{ base: number, offset: number, store: boolean }} [mem] - a load's or store's address
+   */
+
+  // Each gives undefined for a word that is no instruction of its group.
+
+  /**
+   * The operands of the instructions with opcode 0, by function code.
+   * @param {number} w
+   * @param {string} name - the instruction's
+   * @returns {string}
+   */
+  const specialText = (w, name) => {
+    const fn = fnOf(w), rs = R(rsOf(w)), rt = R(rtOf(w)), rd = R(rdOf(w));
+    if (fn <= 0x03) { return `${name} ${rd}, ${rt}, ${(w >>> 6) & 31}`; }
+    if (fn <= 0x07) { return `${name} ${rd}, ${rt}, ${rs}`; }
+    switch (fn) {
+      case 0x08: return `jr ${rs}`;
+      case 0x09: return rdOf(w) === 31 ? `jalr ${rs}` : `jalr ${rd}, ${rs}`;
+      case 0x0c: case 0x0d: return `${name} 0x${((w >>> 6) & 0xfffff).toString(16)}`;
+      case 0x10: case 0x12: return `${name} ${rd}`;
+      case 0x11: case 0x13: return `${name} ${rs}`;
+      case 0x18: case 0x19: case 0x1a: case 0x1b: return `${name} ${rs}, ${rt}`;
+      default: return `${name} ${rd}, ${rs}, ${rt}`;
+    }
+  };
+  /**
+   * @param {number} w - the word
+   * @returns {Disassembly | undefined}
+   */
+  const disasmSpecial = (w) => {
+    const fn = fnOf(w), name = SPECIAL[fn];
+    if (!name) { return undefined; }
+    const text = specialText(w, name);
+    if (fn === 0x08 || fn === 0x09) { return { text, jump: true }; }
+    return fn === 0x0c || fn === 0x0d ? { text, jump: fn === 0x0c } : { text };
+  };
+
+  /**
+   * @param {number} w - the word
+   * @returns {Disassembly | undefined}
+   */
+  const disasmCop0 = (w) => {
+    const name = COP0[rdOf(w)] || '$' + rdOf(w);
+    switch (rsOf(w)) {
+      case 0x00: return { text: `mfc0 ${R(rtOf(w))}, ${name}` };
+      case 0x04: return { text: `mtc0 ${R(rtOf(w))}, ${name}` };
+      case 0x10: return fnOf(w) === 0x10 ? { text: 'rfe' } : undefined;
+      default: return undefined;
+    }
+  };
+
+  const COP2_MOVE = { 0x00: 'mfc2', 0x02: 'cfc2', 0x04: 'mtc2', 0x06: 'ctc2' };
+  /**
+   * @param {number} w - the word
+   * @returns {Disassembly | undefined}
+   */
+  const disasmCop2 = (w) => {
+    if (rsOf(w) & 0x10) {
+      const cmd = w & 0x01ffffff;
+      return { text: `${GTE_CMD[cmd & 0x3f] || 'cop2'} 0x${cmd.toString(16)}` };
+    }
+    const move = COP2_MOVE[rsOf(w)];
+    return move && { text: `${move} ${R(rtOf(w))}, $${rdOf(w)}` };
+  };
+
+  /**
+   * @param {number} w - the word
+   * @param {number} pc - its address
+   * @returns {Disassembly | undefined}
+   */
+  const disasmBranch = (w, pc) => {
+    const op = opOf(w), rs = rsOf(w), rt = rtOf(w);
+    const target = (pc + 4 + imm16(w) * 4) >>> 0;
     switch (op) {
-      case 0x00: {
-        const m = SPECIAL[fn];
-        if (!m) { break; }
-        if (fn <= 0x03) { return { text: `${m} ${R(rd)}, ${R(rt)}, ${sa}` }; }
-        if (fn <= 0x07) { return { text: `${m} ${R(rd)}, ${R(rt)}, ${R(rs)}` }; }
-        if (fn === 0x08) { return { text: `jr ${R(rs)}`, jump: true }; }
-        if (fn === 0x09) { return { text: rd === 31 ? `jalr ${R(rs)}` : `jalr ${R(rd)}, ${R(rs)}`, jump: true }; }
-        if (fn === 0x0c || fn === 0x0d) { return { text: `${m} 0x${((w >>> 6) & 0xfffff).toString(16)}`, jump: fn === 0x0c }; }
-        if (fn === 0x10 || fn === 0x12) { return { text: `${m} ${R(rd)}` }; }
-        if (fn === 0x11 || fn === 0x13) { return { text: `${m} ${R(rs)}` }; }
-        if (fn >= 0x18 && fn <= 0x1b) { return { text: `${m} ${R(rs)}, ${R(rt)}` }; }
-        return { text: `${m} ${R(rd)}, ${R(rs)}, ${R(rt)}` };
-      }
-      case 0x01: {
-        const m = REGIMM[rt];
-        if (m) { return { text: `${m} ${R(rs)}, 0x${hex(target)}`, branch: target }; }
-        break;
-      }
-      case 0x02:
-      case 0x03: {
+      case 0x01: return REGIMM[rt] && { text: `${REGIMM[rt]} ${R(rs)}, 0x${hex(target)}`, branch: target };
+      case 0x02: case 0x03: {
         const t = (((pc + 4) & 0xf0000000) | ((w & 0x03ffffff) << 2)) >>> 0;
         return { text: `${op === 2 ? 'j' : 'jal'} 0x${hex(t)}`, branch: t, jump: true };
       }
       case 0x04: case 0x05:
         if (op === 0x04 && rs === 0 && rt === 0) { return { text: `b 0x${hex(target)}`, branch: target, jump: true }; }
         return { text: `${BRANCH[op]} ${R(rs)}, ${R(rt)}, 0x${hex(target)}`, branch: target };
-      case 0x06: case 0x07:
-        return { text: `${BRANCH[op]} ${R(rs)}, 0x${hex(target)}`, branch: target };
-      case 0x0f:
-        return { text: `lui ${R(rt)}, 0x${(w & 0xffff).toString(16)}` };
-      case 0x10:
-        if (rs === 0x00) { return { text: `mfc0 ${R(rt)}, ${COP0[rd] || '$' + rd}` }; }
-        if (rs === 0x04) { return { text: `mtc0 ${R(rt)}, ${COP0[rd] || '$' + rd}` }; }
-        if (rs === 0x10 && fn === 0x10) { return { text: 'rfe' }; }
-        break;
-      case 0x12:
-        if (rs & 0x10) {
-          const cmd = w & 0x01ffffff;
-          return { text: `${GTE_CMD[cmd & 0x3f] || 'cop2'} 0x${cmd.toString(16)}` };
-        }
-        if (rs === 0x00) { return { text: `mfc2 ${R(rt)}, $${rd}` }; }
-        if (rs === 0x02) { return { text: `cfc2 ${R(rt)}, $${rd}` }; }
-        if (rs === 0x04) { return { text: `mtc2 ${R(rt)}, $${rd}` }; }
-        if (rs === 0x06) { return { text: `ctc2 ${R(rt)}, $${rd}` }; }
-        break;
-      default:
-        if (IMM[op]) {
-          const value = op >= 0x0c ? '0x' + (w & 0xffff).toString(16) : shex(imm);
-          return { text: `${IMM[op]} ${R(rt)}, ${R(rs)}, ${value}` };
-        }
-        if (MEM[op]) {
-          const reg = (op === 0x32 || op === 0x3a) ? '$' + rt : R(rt);
-          return { text: `${MEM[op]} ${reg}, ${shex(imm)}(${R(rs)})`, mem: { base: rs, offset: imm, store: op >= 0x28 } };
-        }
+      case 0x06: case 0x07: return { text: `${BRANCH[op]} ${R(rs)}, 0x${hex(target)}`, branch: target };
+      default: return undefined;
     }
-    return { text: `.word 0x${hex(w)}` };
+  };
+
+  /**
+   * @param {number} w - the word
+   * @returns {Disassembly | undefined}
+   */
+  const disasmImmediate = (w) => {
+    const op = opOf(w), rt = rtOf(w), imm = imm16(w);
+    if (op === 0x0f) { return { text: `lui ${R(rt)}, 0x${(w & 0xffff).toString(16)}` }; }
+    if (IMM[op]) {
+      const value = op >= 0x0c ? '0x' + (w & 0xffff).toString(16) : shex(imm);
+      return { text: `${IMM[op]} ${R(rt)}, ${R(rsOf(w))}, ${value}` };
+    }
+    if (!MEM[op]) { return undefined; }
+    const reg = (op === 0x32 || op === 0x3a) ? '$' + rt : R(rt);
+    return { text: `${MEM[op]} ${reg}, ${shex(imm)}(${R(rsOf(w))})`, mem: { base: rsOf(w), offset: imm, store: op >= 0x28 } };
+  };
+
+  /**
+   * @param {number} op - its opcode
+   * @param {number} w - the word
+   * @param {number} pc - its address
+   * @returns {Disassembly | undefined}
+   */
+  const disasmGroup = (op, w, pc) => {
+    switch (op) {
+      case 0x00: return disasmSpecial(w);
+      case 0x10: return disasmCop0(w);
+      case 0x12: return disasmCop2(w);
+      default: return disasmBranch(w, pc) ?? disasmImmediate(w);
+    }
+  };
+
+  /**
+   * @param {number} word
+   * @param {number} pc - its address
+   * @returns {Disassembly} with the base register and offset of a load or store, so callers can show the effective address
+   */
+  const disasm = (word, pc) => {
+    const w = word >>> 0;
+    if (w === 0) { return { text: 'nop' }; }
+    const known = disasmGroup(opOf(w), w, pc);
+    return known ?? { text: `.word 0x${hex(w)}` };
   };
 
   // ---------------------------------------------------------------------------
@@ -205,7 +286,7 @@ mdlr('enge:psx:stall', ({ include }) => {
   let writes = new Map();
   let original = null;
   let lastReport = '';
-  let manual = false;        // the capture was asked for with stallCapture()
+  let manual = false;        // the capture was asked for (enge:stall-capture)
   let lastFrameBlocks = 0;   // distinct blocks run in the last frame
 
   /**
@@ -228,12 +309,13 @@ mdlr('enge:psx:stall', ({ include }) => {
   const startCapture = () => {
     original = {};
     for (const [name, size, store] of ACCESSORS) {
-      const fn = original[name] = globalThis[name];
+      const fn = original[name] = machine[name];
       if (typeof fn !== 'function') { continue; }
-      globalThis[name] = store
+      machine[name] = store
         ? (addr, value) => { note(writes, addr, size, value >>> 0); return fn(addr, value); }
         : (addr) => { const value = fn(addr); note(reads, addr, size, value >>> 0); return value; };
     }
+    machine.recompile();
     captureBlocks = new Map();
     reads = new Map();
     writes = new Map();
@@ -241,7 +323,8 @@ mdlr('enge:psx:stall', ({ include }) => {
   };
 
   const stopCapture = () => {
-    for (const [name] of ACCESSORS) { if (original && original[name]) { globalThis[name] = original[name]; } }
+    for (const [name] of ACCESSORS) { if (original && original[name]) { machine[name] = original[name]; } }
+    machine.recompile();
     original = null;
     capturing = 0;
   };
@@ -301,7 +384,7 @@ mdlr('enge:psx:stall', ({ include }) => {
       ? `[STALL] captured on request: ${captureBlocks.size} block(s) ran in ${CAPTURE_FRAMES} frames`
       : `[STALL] the CPU has been running the same ${watch.size} block(s) for ${STABLE_FRAMES + CAPTURE_FRAMES} frames`);
     lines.push(`pc=0x${hex(cpu.pc)} ra=0x${hex(g[31])} sp=0x${hex(g[29])} sr=0x${hex(cpu.sr)} cause=0x${hex(cpu.cause)} epc=0x${hex(cpu.epc)}`);
-    lines.push(`i_stat=0x${hex(cpu.istat, 3)} i_mask=0x${hex(cpu.imask, 3)} gpustat=0x${hex(typeof gpu !== 'undefined' ? gpu.status : 0)} clock=${Math.round(psx.clock)}`);
+    lines.push(`i_stat=0x${hex(cpu.istat, 3)} i_mask=0x${hex(cpu.imask, 3)} gpustat=0x${hex(machine.gpu?.status ?? 0)} clock=${Math.round(psx.clock)}`);
     lines.push('gpr: ' + REG.map((n, i) => `${n}=${hex(g[i])}`).join(' '));
     lines.push('');
     lines.push(...formatAccesses('reads', reads));
@@ -329,13 +412,11 @@ mdlr('enge:psx:stall', ({ include }) => {
     return lines.join('\n');
   };
 
-  // the capture is over: its report, in the console and in window.stallReport
+  // the capture is over: its report, in the console and from stall.report()
   const finishCapture = () => {
     stopCapture();
     lastReport = buildReport();
     console.warn(lastReport);
-    console.warn('[STALL] the report is also in window.stallReport; in DevTools: copy(stallReport)');
-    if (typeof window !== 'undefined') { window.stallReport = lastReport; }
     reported = true;
     manual = false;
   };
@@ -403,11 +484,6 @@ mdlr('enge:psx:stall', ({ include }) => {
 
     status: () => ({ blocksLastFrame: lastFrameBlocks, watching: watch.size, quietFrames, maxBlocks: MAX_BLOCKS, stableFrames: STABLE_FRAMES }),
   };
-
-  if (enabled) {
-    window.stallCapture = stall.capture;
-    window.stallStatus = stall.status;
-  }
 
   return { stall };
 })

@@ -1,10 +1,13 @@
 mdlr('enge:psx:serial', ({ include }) => {
 
-  include('[decl]enge:psx');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { psx } = machine;
+  const { hex } = include('enge:hex');
 
   const devices = [
-    include('enge:psx:serial-device').setId(0),
-    include('enge:psx:serial-device').setId(1),
+    include('enge:psx:serial-device', { 'enge:psx:state': { machine } }).setId(0),
+    include('enge:psx:serial-device', { 'enge:psx:state': { machine } }).setId(1),
   ];
 
   /**
@@ -37,7 +40,7 @@ mdlr('enge:psx:serial', ({ include }) => {
   /** @type {PsxEvent} */
   const eventIRQ = psx.addEvent(0, (self, clock) => {
     r1044 |= 0x0200; // JOY_STAT.IRQ = 1;
-    cpu.setIrqLine(0x0080, true);
+    machine.cpu.setIrqLine(0x0080, true);
     psx.unsetEvent(self);
   });
 
@@ -72,7 +75,7 @@ mdlr('enge:psx:serial', ({ include }) => {
     wr08r1040: function (data) {
       let device = null;
       if ((r104a & 0x0002) === 0x0000) {
-        abort();
+        machine.abort();
       }
       if ((r104a & 0x0002) === 0x0002) {
         device = (r104a & 0x2000) ? devices[1] : devices[0];
@@ -112,7 +115,7 @@ mdlr('enge:psx:serial', ({ include }) => {
     },
 
     wr16r1048: (data) => {
-      if (data !== 0xd) { abort(hex(data, 4)); }
+      if (data !== 0xd) { machine.abort(hex(data, 4)); }
     },
 
     wr16r104a: function (data) {
@@ -129,17 +132,17 @@ mdlr('enge:psx:serial', ({ include }) => {
         psx.unsetEvent(eventIRQ);
         command = 0;
         r1044 = 0x0005;
-        cpu.setIrqLine(0x0080, false);
+        machine.cpu.setIrqLine(0x0080, false);
       }
 
       if ((data & 0x0010)) {
         r1044 &= ~(0x0200); // JOY_STAT.IRQ = 0
-        cpu.setIrqLine(0x0080, false);
+        machine.cpu.setIrqLine(0x0080, false);
       }
     },
 
     wr16r104e: function (data) {
-      if (data !== 0x88) { abort(`invalid JOY_BAUD: $${hex(data, 4)}`); }
+      if (data !== 0x88) { machine.abort(`invalid JOY_BAUD: $${hex(data, 4)}`); }
       baud = data & 0xffff;
     }
   }

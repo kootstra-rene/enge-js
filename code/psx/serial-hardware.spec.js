@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:serial-hardware', ({ include, test }) => {
 
-  const { describe, it, xit, expect, before, after } = test;
+  const { describe, it, xit, expect, before } = test;
 
   // Ported from the nugget serial port tests (https://github.com/pcsx-redux/
   // nugget, tests/sio-reset and tests/rumble, MIT), verified on real
@@ -20,7 +20,6 @@ mdlr('[test]enge:psx:serial-hardware', ({ include, test }) => {
   const hex = (v, n = 4) => '0x' + (v >>> 0).toString(16).padStart(n, '0');
 
   let m;
-  after(async () => { m?.dispose(); });
 
   // SIOS[p]: fifo (8 bit), stat, mode, ctrl, baud (16 bit)
   const sio = p => {

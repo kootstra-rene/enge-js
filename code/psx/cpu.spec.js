@@ -1,10 +1,8 @@
 
 mdlr('[test]enge:psx:cpu', ({ include, test }) => {
 
-  const { describe, it, expect, beforeEach, before, after } = test;
+  const { describe, it, expect, beforeEach } = test;
 
-  const globalNames = ['vector', 'psx', 'map', 'gte'];
-  const savedGlobals = {};
   const vector = { pc: 0x80000080 };
 
   // Records the GTE commands executed; every command takes 8 cycles.
@@ -14,26 +12,16 @@ mdlr('[test]enge:psx:cpu', ({ include, test }) => {
     command: (command) => gteCommands.push(command),
   };
 
+  const { machine } = include('enge:psx:state');
+  const { map } = machine;
+  const psx = { clock: 0, eventClock: 0 };
+  Object.assign(machine, { vector, psx, gte });
+
   let cpu, cpuException, cpuInterrupt;
 
-  before(async () => {
-    for (const name of globalNames) { savedGlobals[name] = globalThis[name]; }
-    globalThis.vector = vector;
-    globalThis.psx = { clock: 0, eventClock: 0 };
-    globalThis.map = new Int32Array(0x4000);
-    globalThis.gte = gte;
-  });
-
-  after(async () => {
-    for (const name of globalNames) {
-      if (savedGlobals[name] === undefined) { delete globalThis[name]; }
-      else { globalThis[name] = savedGlobals[name]; }
-    }
-  });
-
   beforeEach(async () => {
-    ({ cpu, cpuException, cpuInterrupt } = include('enge:psx:cpu'));
-    map.fill(0);
+    ({ cpu, cpuException, cpuInterrupt } = include('enge:psx:cpu', { 'enge:psx:state': { machine } }));
+    map.fill(0, 0, 0x4000);
     gteCommands.length = 0;
     psx.clock = 0;
   });

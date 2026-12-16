@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:test-machine', ({ include, test }) => {
 
-  const { describe, it, expect, beforeEach, after } = test;
+  const { describe, it, expect, beforeEach } = test;
 
   const { createMachine } = include('enge:psx:test-machine');
   const { assemble } = include('enge:psx:test-asm');
@@ -46,10 +46,8 @@ mdlr('[test]enge:psx:test-machine', ({ include, test }) => {
 
   describe('test machine', () => {
 
-    // createMachine() disposes the previous machine
     let m;
     beforeEach(async () => { m = createMachine(); });
-    after(async () => { m?.dispose(); });
 
     it('should call assembled code and return v0/v1', async () => {
       const { labels } = m.asm(0x80010000, `
@@ -77,11 +75,19 @@ mdlr('[test]enge:psx:test-machine', ({ include, test }) => {
       expect(m.read32(0x1f801810) >>> 0).to.eql(0x001f001f);
     });
 
-    it('should restore the globals it replaced', async () => {
-      const gpu = m.gpu;
-      m.dispose();
-      expect(globalThis.gpu !== gpu).to.be.true;
-      m = createMachine();
+    it('should run beside another machine', async () => {
+      const other = createMachine();
+      m.write32(0x80010000, 1);
+      other.write32(0x80010000, 2);
+      other.idle(1000);
+      expect([m.read32(0x80010000), other.read32(0x80010000)]).to.eql([1, 2]);
+      expect(other.clock > m.clock).to.be.true;
+    });
+
+    it('should leave no globals', async () => {
+      const before = Object.getOwnPropertyNames(globalThis);
+      createMachine().idle(1000);
+      expect(Object.getOwnPropertyNames(globalThis).filter(name => !before.includes(name))).to.eql([]);
     });
 
   });

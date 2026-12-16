@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:spu-voices', ({ include, test }) => {
 
-  const { describe, it, xit, expect, after } = test;
+  const { describe, it, xit, expect } = test;
 
   // Ported from the nugget SPU voice tests (https://github.com/pcsx-redux/
   // nugget, tests/spu-endx, spu-endmute, spu-endredirect, spu-irqrefire,
@@ -24,14 +24,12 @@ mdlr('[test]enge:psx:spu-voices', ({ include, test }) => {
 
   let m, hw, s;
   const boot = () => {
-    m?.dispose();
     m = createMachine();
     hw = hardware(m);
     s = spuHelpers(m, hw);
     hw.IMASK = 0;
     hw.IREG = 0;
   };
-  after(async () => { m?.dispose(); });
 
   // A polling loop of at most `limit` reads: the number of the read that saw
   // `done`, or 0. A read with its loop is taken as `cycles` CPU cycles.
@@ -240,40 +238,44 @@ mdlr('[test]enge:psx:spu-voices', ({ include, test }) => {
       voice.volumeRight = 0;
     };
 
+    // the levels of both voices at each toggle; 0xffff until the pitch switches
+    const read_volumes = (switchAt, newPitch) => {
+      const v1 = [], v3 = [];
+      for (let i = 0; i < READS; i++) {
+        if (!spu_toggle()) { return null; }
+        const skipped = i < switchAt;
+        v1.push(skipped ? 0xffff : hw.SPU_VOICES[1].currentVolume);
+        v3.push(skipped ? 0xffff : hw.SPU_VOICES[3].currentVolume);
+        if (i === switchAt - 1) { hw.SPU_VOICES[1].sampleRate = newPitch; }
+      }
+      return { v1, v3 };
+    };
+
+    // what is wrong with the one-shot voice: it has to reach its peak, then read 0 from a toggle in lo..hi
+    const one_shot_failures = (v1, lo, hi) => {
+      const failures = [];
+      const zeroAt = v1.indexOf(0);
+      const firstZero = zeroAt < 0 ? -1 : zeroAt + 1;
+      const again = zeroAt < 0 ? -1 : v1.findIndex((v, i) => i > zeroAt && v !== 0);
+      const peakAt = v1.indexOf(0x7fff);
+      if (again >= 0) { failures.push(`voice 1 left zero again at toggle ${again + 1}`); }
+      if (peakAt < 0 || (zeroAt >= 0 && peakAt > zeroAt)) { failures.push('voice 1 never read its peak before ending'); }
+      if (firstZero < lo || firstZero > hi) { failures.push(`voice 1 first read 0 at toggle ${firstZero}, expected ${lo}..${hi}`); }
+      return failures;
+    };
+
     const run_case = (pitch, switchAt, newPitch, lo, hi) => {
       setup();
       voice_setup(1, ONESHOT_ADDR, pitch);
       voice_setup(3, LOOP_ADDR, pitch);
-      if (!spu_toggle()) return ['SPUSTAT bit 11 stopped moving'];
+      if (!spu_toggle()) { return ['SPUSTAT bit 11 stopped moving']; }
       hw.SPU_KEY_ON_LOW = (1 << 1) | (1 << 3);
       hw.SPU_KEY_ON_HIGH = 0;
-      const v1 = [], v3 = [];
-      for (let i = 0; i < READS; i++) {
-        if (!spu_toggle()) return ['SPUSTAT bit 11 stopped moving'];
-        if (switchAt && i < switchAt) {
-          v1.push(0xffff);
-          v3.push(0xffff);
-          if (i === switchAt - 1) hw.SPU_VOICES[1].sampleRate = newPitch;
-          continue;
-        }
-        v1.push(hw.SPU_VOICES[1].currentVolume);
-        v3.push(hw.SPU_VOICES[3].currentVolume);
-      }
-      const failures = [];
-      let firstZero = -1, peakSeen = false;
-      for (let i = 0; i < READS; i++) {
-        if (v1[i] === 0xffff) continue;
-        if (v1[i] === 0x7fff && firstZero < 0) peakSeen = true;
-        if (v1[i] === 0 && firstZero < 0) firstZero = i + 1;
-        if (firstZero >= 0 && v1[i] !== 0) {
-          failures.push(`voice 1 left zero again at toggle ${i + 1}`);
-          break;
-        }
-      }
-      const left = v3.findIndex(v => v !== 0xffff && v !== 0x7fff);
-      if (left >= 0) failures.push(`looping control left its peak at toggle ${left + 1}`);
-      if (!peakSeen) failures.push('voice 1 never read its peak before ending');
-      if (firstZero < lo || firstZero > hi) failures.push(`voice 1 first read 0 at toggle ${firstZero}, expected ${lo}..${hi}`);
+      const volumes = read_volumes(switchAt, newPitch);
+      if (!volumes) { return ['SPUSTAT bit 11 stopped moving']; }
+      const failures = one_shot_failures(volumes.v1, lo, hi);
+      const left = volumes.v3.findIndex(v => v !== 0xffff && v !== 0x7fff);
+      if (left >= 0) { failures.push(`looping control left its peak at toggle ${left + 1}`); }
       return failures;
     };
 
@@ -680,54 +682,59 @@ mdlr('[test]enge:psx:spu-voices', ({ include, test }) => {
       return image.every((v, i) => readback[i] === v);
     };
 
-    const trial = (phase, mode) => {
-      const voice = hw.SPU_VOICES[VOICE];
+    // keys the voice off and waits for it to be silent
+    const key_off = voice => {
       hw.SPU_KEY_OFF_LOW = VOICE_BIT;
       voice.adsrHi = 0x0000;
-      if (!wait_ticks(32 * TICKS)) return null;
-      if (voice.currentVolume !== 0) return null;
+      return wait_ticks(32 * TICKS) && voice.currentVolume === 0;
+    };
+
+    // plays the voice to its end, so that its ENDX bit is set, and leaves it ready for the key-on that is timed
+    const prepare_voice = voice => {
+      if (!key_off(voice)) { return false; }
       hw.SPU_KEY_OFF_LOW = 0;
       voice.sampleRate = 0x4000;
       voice.sampleStartAddr = SAMPLE_ADDR >> 3;
       voice.adsrLo = 0x000f;
       voice.adsrHi = 0x1fc0;
       hw.SPU_KEY_ON_LOW = VOICE_BIT;
-      if (!wait_ticks(160 * TICKS)) return null;
-      hw.SPU_KEY_OFF_LOW = VOICE_BIT;
-      voice.adsrHi = 0x0000;
-      if (!wait_ticks(32 * TICKS)) return null;
-      if (!(hw.SPU_ENDX_LOW & VOICE_BIT) || voice.currentVolume !== 0) return null;
+      if (!wait_ticks(160 * TICKS)) { return false; }
+      if (!key_off(voice) || !(hw.SPU_ENDX_LOW & VOICE_BIT)) { return false; }
       hw.SPU_KEY_OFF_LOW = 0;
       voice.sampleRate = 0x1000;
       voice.adsrHi = 0x1fc0;
       voice.sampleRepeatAddr = MARKER_LSAX;
-      const t = {};
-      t.edge = wait_edge();
-      if (t.edge === null || !wait_ticks(phase * TICKS)) return null;
+      return true;
+    };
+
+    // one look at the voice, `elapsed` ticks after the key-on
+    const observe = (t, voice, mode, elapsed) => {
+      if (t.endxClear === NONE && !(hw.SPU_ENDX_LOW & VOICE_BIT)) { t.endxClear = elapsed; }
+      if (t.attack === NONE && voice.currentVolume !== 0) {
+        t.attack = elapsed;
+        if (mode === WRITE_AFTER_ATTACK) { voice.sampleRepeatAddr = MARKER_LSAX; }
+      }
+      if (mode === WRITE_FETCHES && voice.sampleRepeatAddr === SAMPLE_LSAX) {
+        t.fetches++;
+        voice.sampleRepeatAddr = MARKER_LSAX;
+      }
+    };
+
+    const trial = (phase, mode) => {
+      const voice = hw.SPU_VOICES[VOICE];
+      if (!prepare_voice(voice)) { return null; }
+      const edge = wait_edge();
+      if (edge === null || !wait_ticks(phase * TICKS)) { return null; }
       hw.SPU_KEY_ON_LOW = VOICE_BIT;
-      t.kon = now();
-      if (mode === WRITE_AFTER_KON || mode === WRITE_FETCHES) voice.sampleRepeatAddr = MARKER_LSAX;
-      t.endxClear = t.attack = NONE;
-      t.fetches = 0;
-      let wrote = mode !== WRITE_AFTER_ATTACK;
+      const t = { edge, kon: now(), endxClear: NONE, attack: NONE, fetches: 0, finalLsax: 0 };
+      if (mode === WRITE_AFTER_KON || mode === WRITE_FETCHES) { voice.sampleRepeatAddr = MARKER_LSAX; }
       for (let i = 0; i < POLL_LIMIT; i++) {
         const elapsed = (now() - t.kon) & 0xffff;
-        if (t.endxClear === NONE && !(hw.SPU_ENDX_LOW & VOICE_BIT)) t.endxClear = elapsed;
-        if (t.attack === NONE && voice.currentVolume !== 0) {
-          t.attack = elapsed;
-          if (!wrote) {
-            voice.sampleRepeatAddr = MARKER_LSAX;
-            wrote = true;
-          }
-        }
-        if (mode === WRITE_FETCHES && voice.sampleRepeatAddr === SAMPLE_LSAX) {
-          t.fetches++;
-          voice.sampleRepeatAddr = MARKER_LSAX;
-        }
-        if (elapsed >= 16 * TICKS) break;
+        observe(t, voice, mode, elapsed);
+        if (elapsed >= 16 * TICKS) { break; }
         m.idle(16);
       }
-      if (!wait_ticks(320 * TICKS)) return null;
+      if (!wait_ticks(320 * TICKS)) { return null; }
       t.finalLsax = voice.sampleRepeatAddr;
       return t.endxClear !== NONE && t.attack !== NONE ? t : null;
     };

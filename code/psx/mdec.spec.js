@@ -1,16 +1,11 @@
 mdlr('[test]enge:psx:mdec', ({ include, test }) => {
 
-  const { describe, it, xit, expect, beforeEach, before, after } = test;
-
-  const { stubWindow } = include('enge:psx:test-window');
-  let restoreWindow;
+  const { describe, it, xit, expect, beforeEach } = test;
+  const { schedulerOf } = include('enge:psx:test-parts');
 
   // Ported from ps1-tests mdec/4bit and mdec/8bit
   // (https://github.com/JaCzekanski/ps1-tests, MIT). The expected bytes are the
   // decoded output dumped by the tests on real hardware (psx.log).
-
-  const globalNames = ['psx', 'dma', 'map', 'map8', 'map16', 'PSX_SPEED', 'abort', 'hex', 'clearCodeCache'];
-  const savedGlobals = {};
 
   const bytes = text => text.split(' ').map(h => parseInt(h, 16));
 
@@ -33,7 +28,7 @@ mdlr('[test]enge:psx:mdec', ({ include, test }) => {
   const IDCT_ADDR = 0x12100;
   const OUT = 0x1f0000;
 
-  let mdc;
+  let mdc, map8;
 
   const writeRam = (addr, data) => data.forEach((b, i) => { map8[addr + i] = b; });
   const readRam = (addr, length) => Array.from(map8.subarray(addr, addr + length), b => b & 0xff);
@@ -55,31 +50,14 @@ mdlr('[test]enge:psx:mdec', ({ include, test }) => {
     return readRam(OUT, outBytes);
   };
 
-  before(async () => {
-    for (const name of globalNames) { savedGlobals[name] = globalThis[name]; }
-    restoreWindow = stubWindow({ location: { search: '' } });
-    globalThis.PSX_SPEED = 44100 * 768;
-    globalThis.clearCodeCache = () => {};
-    globalThis.abort = message => { throw new Error(`abort: ${message}`); };
-    globalThis.hex = (value, length) => (value >>> 0).toString(16).padStart(length || 8, '0');
-  });
-
-  after(async () => {
-    restoreWindow();
-    for (const name of globalNames) {
-      if (savedGlobals[name] === undefined) { delete globalThis[name]; }
-      else { globalThis[name] = savedGlobals[name]; }
-    }
-  });
-
   beforeEach(async () => {
-    const buffer = new ArrayBuffer(2 * 1024 * 1024);
-    globalThis.map = new Int32Array(buffer);
-    globalThis.map8 = new Int8Array(buffer);
-    globalThis.map16 = new Int16Array(buffer);
-    globalThis.psx = { clock: 0, addEvent: () => ({ active: false }), setEvent: e => { e.active = true; }, unsetEvent: e => { e.active = false; } };
-    globalThis.dma = { completeDMA1: () => {} };
-    ({ mdc } = include('enge:psx:mdec'));
+    const { machine } = include('enge:psx:state');
+    const shared = { 'enge:psx:state': { machine } };
+    map8 = machine.map8;
+    machine.psx = schedulerOf();
+    const none = () => 0;
+    machine.dma = { rd08: none, rd16: none, rd32: none, wr08: none, wr16: none, wr32: none, completeDMA1: () => {} };
+    ({ mdc } = include('enge:psx:mdec', shared));
     writeRam(DATA, HEART);
     writeRam(QUANT_ADDR, QUANT);
     writeRam(IDCT_ADDR, IDCT);

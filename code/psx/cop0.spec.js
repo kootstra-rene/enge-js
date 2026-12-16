@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:cop0', ({ include, test }) => {
 
-  const { describe, it, xit, expect, beforeEach, after } = test;
+  const { describe, it, xit, expect, beforeEach } = test;
 
   // Ported from the nugget cop0, cpu (branchbranch.s), cop-branch, sr-write
   // and irq-branch-slot tests (https://github.com/pcsx-redux/nugget, MIT),
@@ -23,7 +23,6 @@ mdlr('[test]enge:psx:cop0', ({ include, test }) => {
     m.cpu.setCtrl(12, SR_DEFAULT);
   });
 
-  after(async () => { m?.dispose(); });
 
   const getSR = () => m.cpu.getCtrl(12) >>> 0;
   /**

@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:gte-write-to-use', ({ include, test }) => {
 
-  const { describe, it, xit, expect, before, after } = test;
+  const { describe, it, xit, expect, before } = test;
 
   /**
    * @typedef {object} GteOutputs - the GTE outputs a cell compares (gte-latency-common.h)
@@ -109,7 +109,6 @@ mdlr('[test]enge:psx:gte-write-to-use', ({ include, test }) => {
           nop`);
     m.call(0x80030000);
   });
-  after(async () => { m?.dispose(); });
 
   // the cell functions, each in its own 128-byte slot (16-byte aligned)
   let slot = 0x80040000;

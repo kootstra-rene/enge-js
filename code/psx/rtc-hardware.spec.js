@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:rtc-hardware', ({ include, test }) => {
 
-  const { describe, it, xit, expect, before, after } = test;
+  const { describe, it, xit, expect, before } = test;
 
   // Ported from the nugget root counter tests (https://github.com/pcsx-redux/
   // nugget, tests/timers, MIT), verified on SCPH-5501 and SCPH-7001. The
@@ -36,7 +36,6 @@ mdlr('[test]enge:psx:rtc-hardware', ({ include, test }) => {
              nop
     `).labels.busy;
   });
-  after(async () => { m?.dispose(); });
 
   const BUSY_WAIT = n => m.call(busy, n);
 

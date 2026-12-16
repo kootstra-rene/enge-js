@@ -1,12 +1,12 @@
 mdlr('[test]enge:psx:rec-smc', ({ include, test }) => {
 
-  const { describe, it, expect, before, after } = test;
+  const { describe, it, expect, before } = test;
+  const { schedulerOf, cpuOf, rendererOf } = include('enge:psx:test-parts');
+  include('[decl]enge:psx');
 
-  const { stubWindow } = include('enge:psx:test-window');
-  let restoreWindow;
-
-  const globalNames = ['psx', 'cpu', 'map', 'renderer', 'context', 'abort', 'hex', 'trace', 'calls', 'getCacheEntry', 'codeWords', 'invalidateCodeWord'];
-  const savedGlobals = {};
+  const { machine } = include('enge:psx:state');
+  const { map, codeWords } = machine;
+  let psx, cpu;
 
   // MIPS encodings used by the test programs
   const ADDIU = (rt, rs, imm) => ((0x09 << 26) | (rs << 21) | (rt << 16) | (imm & 0xffff)) >>> 0;
@@ -15,7 +15,7 @@ mdlr('[test]enge:psx:rec-smc', ({ include, test }) => {
   const V0 = 2, V1 = 3;
   const RETURN = 0x8000;
 
-  let clearCodeCache;
+  let getCacheEntry, clearCodeCache, invalidateCodeWord;
 
   // Same RAM path as memWrite32 in mmu.js.
   const store32 = (addr, data) => {
@@ -43,29 +43,10 @@ mdlr('[test]enge:psx:rec-smc', ({ include, test }) => {
   };
 
   before(async () => {
-    for (const name of globalNames) { savedGlobals[name] = globalThis[name]; }
-    restoreWindow = stubWindow({ location: { href: '', search: '' } });
-    globalThis.abort = message => { throw new Error(`abort: ${message}`); };
-    // same as hex() in code/utils.js: keeps only the last `length` digits
-    globalThis.hex = (value, length) => ('00000000' + (value >>> 0).toString(16)).substr(-(length || 8));
-    globalThis.trace = () => {};
-    globalThis.calls = 0;
-    globalThis.psx = { clock: 0, addEvent: () => ({}), setEvent: () => {} };
-    globalThis.renderer = { fpsRenderCounter: 0, fpsCounter: 0 };
-    globalThis.context = { counter: 0 };
-    globalThis.map = new Int32Array(0x00200000 >> 2);
-    globalThis.cpu = { gpr: new Int32Array(32), dr: 0, dv: 0 };
-    ({ getCacheEntry: globalThis.getCacheEntry, clearCodeCache } = include('enge:psx:rec'));
-    globalThis.codeWords = window.codeWords;
-    globalThis.invalidateCodeWord = window.invalidateCodeWord;
-  });
-
-  after(async () => {
-    restoreWindow();
-    for (const name of globalNames) {
-      if (savedGlobals[name] === undefined) { delete globalThis[name]; }
-      else { globalThis[name] = savedGlobals[name]; }
-    }
+    psx = machine.psx = schedulerOf();
+    machine.renderer = rendererOf();
+    cpu = machine.cpu = cpuOf();
+    ({ getCacheEntry, clearCodeCache, invalidateCodeWord } = include('enge:psx:rec', { 'enge:psx:state': { machine } }));
   });
 
   describe('self-modifying code', () => {

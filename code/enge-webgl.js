@@ -1,5 +1,9 @@
 mdlr('enge:webgl', ({ include }) => {
 
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { settings } = machine;
+
   //todo:
   //      image loading in draw area should be displayed and not loaded into textuer buffers (MDEC ?)
   //      only update texture when needed (keep track of dirty pages) less image load to textures
@@ -63,7 +67,7 @@ mdlr('enge:webgl', ({ include }) => {
     var xy = (y << 16) | (x & 0xffff);
     var uv = (v << 16) | (u & 0xffff);
     var cxy = (cy << 16) | (cx & 0xffff);
-    var txy = (gpu.ty << 16) | (gpu.tx & 0xffff);
+    var txy = (machine.gpu.ty << 16) | (machine.gpu.tx & 0xffff);
 
     var index = this.index >>> 2;
     this[index + 0] = (c & 0xffffff) | (tm << 24);
@@ -72,7 +76,7 @@ mdlr('enge:webgl', ({ include }) => {
     this[index + 3] = cxy;
     this[index + 4] = txy;
     // Texture-window offsets only replace coordinate bits selected by the mask.
-    this[index + 5] = (gpu.twin & 0xffff) | (gpu.twin & (gpu.twin << 16));
+    this[index + 5] = (machine.gpu.twin & 0xffff) | (machine.gpu.twin & (machine.gpu.twin << 16));
 
     this.index += 24;
   }
@@ -316,6 +320,32 @@ mdlr('enge:webgl', ({ include }) => {
     "  gl_FragColor = vec4(2.0 * (vColor.rgb * c.rgb), uBlendAlpha);" +
     "}";
 
+  /**
+   * Two triangles with their texture, from its left top (tl, tt) to its right bottom (tr, tb).
+   * @param {Uint32Array} buffer - the vertex buffer
+   * @param {number} x
+   * @param {number} y
+   * @param {number} w
+   * @param {number} h
+   * @param {number} c - the colour
+   * @param {number} mode - the texture mode, and which texels to draw
+   * @param {number} tl
+   * @param {number} tt
+   * @param {number} tr
+   * @param {number} tb
+   * @param {number} cx - where the CLUT is
+   * @param {number} cy
+   */
+  const addQuadUV = (buffer, x, y, w, h, c, mode, tl, tt, tr, tb, cx, cy) => {
+    buffer.addVertexUV(x + 0, y + 0, c, mode, tl, tt, cx, cy);
+    buffer.addVertexUV(x + w, y + 0, c, mode, tr, tt, cx, cy);
+    buffer.addVertexUV(x + 0, y + h, c, mode, tl, tb, cx, cy);
+
+    buffer.addVertexUV(x + w, y + 0, c, mode, tr, tt, cx, cy);
+    buffer.addVertexUV(x + 0, y + h, c, mode, tl, tb, cx, cy);
+    buffer.addVertexUV(x + w, y + h, c, mode, tr, tb, cx, cy);
+  };
+
   class WebGLRenderer {
     constructor(canvas) {
       this.gl = null;
@@ -453,7 +483,7 @@ mdlr('enge:webgl', ({ include }) => {
         gl.linkProgram(this.programDraw);
 
         if (!gl.getProgramParameter(this.programDraw, gl.LINK_STATUS)) {
-          abort();
+          machine.abort();
         }
 
         gl.useProgram(this.programDraw);
@@ -467,7 +497,7 @@ mdlr('enge:webgl', ({ include }) => {
         gl.linkProgram(this.programDisplay);
 
         if (!gl.getProgramParameter(this.programDisplay, gl.LINK_STATUS)) {
-          abort();
+          machine.abort();
         }
 
         gl.useProgram(this.programDisplay);
@@ -482,7 +512,7 @@ mdlr('enge:webgl', ({ include }) => {
         gl.linkProgram(this.program24bit);
 
         if (!gl.getProgramParameter(this.program24bit, gl.LINK_STATUS)) {
-          abort();
+          machine.abort();
         }
 
         gl.useProgram(this.program24bit);
@@ -497,7 +527,7 @@ mdlr('enge:webgl', ({ include }) => {
         gl.linkProgram(this.programTexture);
 
         if (!gl.getProgramParameter(this.programTexture, gl.LINK_STATUS)) {
-          abort();
+          machine.abort();
         }
 
         gl.useProgram(this.programTexture);
@@ -505,7 +535,7 @@ mdlr('enge:webgl', ({ include }) => {
         gl.uniform1i(this.programTexture.vram, 0);
       }
       catch (e) {
-        abort();
+        machine.abort();
       }
     }
     initTextures() {
@@ -597,7 +627,7 @@ mdlr('enge:webgl', ({ include }) => {
     }
 
     moveImage(sx, sy, dx, dy, w, h) {
-      const img = gpu.img;
+      const img = machine.gpu.img;
       img.x = dx;
       img.y = dy;
       img.w = w;
@@ -887,8 +917,8 @@ mdlr('enge:webgl', ({ include }) => {
       // 4-bit and 8-bit textures share the packed-VRAM path; 16-bit and
       // reserved texture depth share the direct-colour path. Keep either pair
       // in one batch because the shader already carries depth per vertex.
-      var textureSource = gpu.tp < 2 ? 0 : 2;
-      var select = (((pid || 0) & 0x02000000) ? ((gpu.status >> 5) & 3) : 4) | (textureSource << 4);
+      var textureSource = machine.gpu.tp < 2 ? 0 : 2;
+      var select = (((pid || 0) & 0x02000000) ? ((machine.gpu.status >> 5) & 3) : 4) | (textureSource << 4);
 
       if (!this.vertexBuffer.canHold(cnt)) {
         this.flushVertexBuffer(true);
@@ -963,7 +993,7 @@ mdlr('enge:webgl', ({ include }) => {
       var y3 = this.drawOffsetY + ((data[xy3] << 5) >> 21);
 
       // PGXP: add the 1/16-pixel fraction carried from the GTE (polygons only)
-      const pgxpFrac = gpu.pgxpFrac;
+      const pgxpFrac = machine.gpu.pgxpFrac;
       if (pgxpFrac) {
         x1 += (pgxpFrac[xy1] & 15) / 16; y1 += ((pgxpFrac[xy1] >> 4) & 15) / 16;
         x2 += (pgxpFrac[xy2] & 15) / 16; y2 += ((pgxpFrac[xy2] >> 4) & 15) / 16;
@@ -983,16 +1013,16 @@ mdlr('enge:webgl', ({ include }) => {
         return;
       }
 
-      var u1 = ((data[uv1] >>> 0) & 255) + gpu.quadU;
-      var v1 = ((data[uv1] >>> 8) & 255) + gpu.quadV;
-      var u2 = ((data[uv2] >>> 0) & 255) + gpu.quadU;
-      var v2 = ((data[uv2] >>> 8) & 255) + gpu.quadV;
-      var u3 = ((data[uv3] >>> 0) & 255) + gpu.quadU;
-      var v3 = ((data[uv3] >>> 8) & 255) + gpu.quadV;
+      var u1 = ((data[uv1] >>> 0) & 255) + machine.gpu.quadU;
+      var v1 = ((data[uv1] >>> 8) & 255) + machine.gpu.quadV;
+      var u2 = ((data[uv2] >>> 0) & 255) + machine.gpu.quadU;
+      var v2 = ((data[uv2] >>> 8) & 255) + machine.gpu.quadV;
+      var u3 = ((data[uv3] >>> 0) & 255) + machine.gpu.quadU;
+      var v3 = ((data[uv3] >>> 8) & 255) + machine.gpu.quadV;
       var cx = ((cl >>> 0) & 0x03f) * 16;
       var cy = ((cl >>> 6) & 0x1ff);
 
-      var tm = Math.min(((gpu.status >> 7) & 3), 2);
+      var tm = Math.min(((machine.gpu.status >> 7) & 3), 2);
 
       var semi_transparent = (data[0] & 0x02000000) === 0x02000000;
 
@@ -1037,81 +1067,68 @@ mdlr('enge:webgl', ({ include }) => {
       var textured = (data[0] & 0x04000000) === 0x04000000;
 
       if (!textured) {
-        var buffer = this.getVertexBuffer(6, data[0]);
-        buffer.addVertex(x + 0, y + 0, c);
-        buffer.addVertex(x + w, y + 0, c);
-        buffer.addVertex(x + 0, y + h, c);
-
-        buffer.addVertex(x + w, y + 0, c);
-        buffer.addVertex(x + 0, y + h, c);
-        buffer.addVertex(x + w, y + h, c);
-
-        if (!c && w > 1 && h > 1) {
-          this.flushVertexBuffer(true);
-          this.clearVRAM(x, y, w, h, c, true);
-        }
+        this.drawPlainRectangle(data[0], x, y, w, h);
         return;
       }
 
       var cx = ((cl >>> 0) & 0x03f) * 16;
       var cy = ((cl >>> 6) & 0x1ff);
 
-      var tm = Math.min(((gpu.status >> 7) & 3), 2);
+      var tm = Math.min(((machine.gpu.status >> 7) & 3), 2);
 
       var tl = tx + 0;
       var tr = tx + w;
-      if (gpu.txflip) {
+      if (machine.gpu.txflip) {
         tl = tx + 1;
         tr = tx + 1 - w;
       }
 
       var tt = ty + 0;
       var tb = ty + h;
-      if (gpu.tyflip) {
+      if (machine.gpu.tyflip) {
         tt = ty + 1;
         tb = ty + 1 - h;
       }
 
       var semi_transparent = (data[0] & 0x02000000) === 0x02000000;
 
-      var info = 3;
-      if (semi_transparent) {
-        info = this.getClutInfo(cl, tm);
+      const info = semi_transparent ? this.getClutInfo(cl, tm) : 2;
+
+      if ((info & 2) === 2) {
+        const mode = tm | (semi_transparent ? 24 : 8);
+        addQuadUV(this.getVertexBuffer(6, data[0]), x, y, w, h, c, mode, tl, tt, tr, tb, cx, cy);
       }
-
-      if (!semi_transparent || ((info & 2) === 2)) {
-        var buffer = this.getVertexBuffer(6, data[0]);
-        buffer.addVertexUV(x + 0, y + 0, c, tm | (semi_transparent ? 24 : 8), tl, tt, cx, cy);
-        buffer.addVertexUV(x + w, y + 0, c, tm | (semi_transparent ? 24 : 8), tr, tt, cx, cy);
-        buffer.addVertexUV(x + 0, y + h, c, tm | (semi_transparent ? 24 : 8), tl, tb, cx, cy);
-
-        buffer.addVertexUV(x + w, y + 0, c, tm | (semi_transparent ? 24 : 8), tr, tt, cx, cy);
-        buffer.addVertexUV(x + 0, y + h, c, tm | (semi_transparent ? 24 : 8), tl, tb, cx, cy);
-        buffer.addVertexUV(x + w, y + h, c, tm | (semi_transparent ? 24 : 8), tr, tb, cx, cy);
-      }
-
-      if (semi_transparent && ((info & 1) === 1)) {
+      if ((info & 1) === 1) {
         // Opaque texels bypass blending, including direct-colour textures.
-        var buffer = this.getVertexBuffer(6, 0);
-        buffer.addVertexUV(x + 0, y + 0, c, tm | 16, tl, tt, cx, cy);
-        buffer.addVertexUV(x + w, y + 0, c, tm | 16, tr, tt, cx, cy);
-        buffer.addVertexUV(x + 0, y + h, c, tm | 16, tl, tb, cx, cy);
+        addQuadUV(this.getVertexBuffer(6, 0), x, y, w, h, c, tm | 16, tl, tt, tr, tb, cx, cy);
+      }
+    }
+    drawPlainRectangle(command, x, y, w, h) {
+      const c = command & 0xfefefe;
+      const buffer = this.getVertexBuffer(6, command);
+      buffer.addVertex(x + 0, y + 0, c);
+      buffer.addVertex(x + w, y + 0, c);
+      buffer.addVertex(x + 0, y + h, c);
 
-        buffer.addVertexUV(x + w, y + 0, c, tm | 16, tr, tt, cx, cy);
-        buffer.addVertexUV(x + 0, y + h, c, tm | 16, tl, tb, cx, cy);
-        buffer.addVertexUV(x + w, y + h, c, tm | 16, tr, tb, cx, cy);
+      buffer.addVertex(x + w, y + 0, c);
+      buffer.addVertex(x + 0, y + h, c);
+      buffer.addVertex(x + w, y + h, c);
+
+      if (!c && w > 1 && h > 1) {
+        this.flushVertexBuffer(true);
+        this.clearVRAM(x, y, w, h, c, true);
       }
     }
     clearVRAM(x, y, w, h, color, clip) {
       var gl = this.gl;
 
       // update clear buffer;
-      if (clip && !(gpu.status & (1 << 21))) {
+      if (clip && !(machine.gpu.status & (1 << 21))) {
         let l = x, r = l + w, t = y, b = y + h;
-        l = (l <= gpu.drawAreaX1) ? gpu.drawAreaX1 : l;
-        r = (r >= gpu.drawAreaX2) ? gpu.drawAreaX2 : r;
-        t = (t <= gpu.drawAreaY1) ? gpu.drawAreaY1 : t;
-        b = (b >= gpu.drawAreaY2) ? gpu.drawAreaY2 : b;
+        l = (l <= machine.gpu.drawAreaX1) ? machine.gpu.drawAreaX1 : l;
+        r = (r >= machine.gpu.drawAreaX2) ? machine.gpu.drawAreaX2 : r;
+        t = (t <= machine.gpu.drawAreaY1) ? machine.gpu.drawAreaY1 : t;
+        b = (b >= machine.gpu.drawAreaY2) ? machine.gpu.drawAreaY2 : b;
 
         x = l; w = r - l;
         y = t; h = b - t;
@@ -1239,7 +1256,7 @@ mdlr('enge:webgl', ({ include }) => {
         display16bit(this, drawBuffer);
       }
       if (this.displaymode === 2) {
-        var area = gpu.getDisplayArea();
+        var area = machine.gpu.getDisplayArea();
         this.vertexBuffer.reset();
 
         var al = area.x;
@@ -1257,13 +1274,13 @@ mdlr('enge:webgl', ({ include }) => {
 
         var drawBuffer = this.vertexBuffer.subarray(0, this.vertexBuffer.index / 4);
 
-        if (gpu.status & (1 << 23)) {
+        if (machine.gpu.status & (1 << 23)) {
           gl.viewport(0, 0, this.canvas.width = area.w, this.canvas.height = area.h);
           gl.clearColor(0.0, 0.0, 0.0, 1.0);
           gl.clear(gl.COLOR_BUFFER_BIT);
         }
 
-        else if (gpu.status & (1 << 21)) {
+        else if (machine.gpu.status & (1 << 21)) {
           gl.viewport(0, 0, this.canvas.width = area.w, this.canvas.height = area.h);
           display24bit(this, drawBuffer, al, at);
         }
@@ -1359,7 +1376,7 @@ mdlr('enge:webgl', ({ include }) => {
    */
   function display16bit(self, drawBuffer, al, at) {
     var gl = self.gl;
-    var lace = ((gpu.status >> 22) & 1) ? 2.0 : 1.0;
+    var lace = ((machine.gpu.status >> 22) & 1) ? 2.0 : 1.0;
 
     gl.useProgram(self.programDisplay);
     gl.uniform3f(self.programDisplay.ts, al, at, lace);
@@ -1382,7 +1399,7 @@ mdlr('enge:webgl', ({ include }) => {
    */
   function display24bit(self, drawBuffer, al, at) {
     var gl = self.gl;
-    var lace = ((gpu.status >> 22) & 1) ? 2.0 : 1.0;
+    var lace = ((machine.gpu.status >> 22) & 1) ? 2.0 : 1.0;
 
     gl.useProgram(self.program24bit);
     gl.uniform3f(self.program24bit.ts, al, at, lace);
@@ -1395,18 +1412,24 @@ mdlr('enge:webgl', ({ include }) => {
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
-  window.nextPrimitive = nextPrimitive;
+  const renderer = new WebGLRenderer(document.getElementById('display'));
+  renderer.variant = 'webgl';
 
-  window.renderer = new WebGLRenderer(document.getElementById('display'));
+  return { renderer, nextPrimitive };
 })
 
 mdlr('enge:psx:webgl', ({ include }) => {
 
-  Object.assign(window,
-    include('enge:utils'),
-  );
+  const { machine } = include('enge:psx:state');
+  const shared = { 'enge:psx:state': { machine } };
+  const { settings } = include('enge:settings');
+  machine.settings = settings;
 
-  include('enge:webgl');
-  include('enge:psx');
+  const { renderer, nextPrimitive } = include('enge:webgl', shared);
+  machine.renderer = renderer;
+  machine.nextPrimitive = nextPrimitive;
+
+  const { init } = include('enge:psx', shared);
+  return { init };
 
 })

@@ -438,8 +438,8 @@ mdlr('[web]enge:webgl2-app', ({ html, style, css, include }) => {
   // These modules look up their elements as soon as they load, so they have to wait for the template.
   const start = () => {
     document.title = 'eNGE';
-    include('enge:psx:webgl2');
-    window.init();
+    const { init } = include('enge:psx:webgl2');
+    init();
   };
 
   return class {

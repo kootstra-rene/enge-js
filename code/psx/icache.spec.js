@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:icache', ({ include, test }) => {
 
-  const { describe, it, xit, expect, before, after } = test;
+  const { describe, it, xit, expect, before } = test;
 
   // Ported from the nugget instruction cache tests (https://github.com/
   // pcsx-redux/nugget, tests/icache, MIT), verified on real hardware. The
@@ -303,7 +303,6 @@ mdlr('[test]enge:psx:icache', ({ include, test }) => {
     p = m.asm(0x80010000, probe).labels;
     m.call(p.icache_flush_all_tags); // syscall_flushCache()
   });
-  after(async () => { m?.dispose(); });
 
   // stores through KSEG1, as the C code does with a volatile pointer
   const unc = base => (index, value) => m.write32((base & 0x1fffffff) + 4 * index, value);

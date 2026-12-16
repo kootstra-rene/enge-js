@@ -97,16 +97,11 @@
     </div>
   </div>
 
-  <!-- <script type="text/javascript" src="https://localhost/bundle/unit/enge:psx:webgl2"></script> -->
+  <!-- <script type="text/javascript" src="https://localhost/bundle/unit/enge:page:webgl2"></script> -->
   <script type="text/javascript" src="index-webgl2.js?v=20261008-known-working"></script>
   <script>
-    window.addEventListener('load', () => {
-      if (typeof window.init !== 'function') {
-        console.error('eNGE startup failed: init() was not exported by index-webgl2.js');
-        return;
-      }
-      window.init();
-    });
+    // index-webgl2.js starts by itself; one built before it did exports init() to be called here
+    window.addEventListener('load', () => window.init?.());
   </script>
 </body>
 

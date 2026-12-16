@@ -1,6 +1,8 @@
 mdlr('enge:psx:gamepad', ({ include }) => {
 
-  include('[decl]enge:psx');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { joy } = machine;
 
   /** @typedef {{ lo: number, hi: number }} ButtonBytes - the pad's two button bytes, a bit cleared for each button pressed */
 
@@ -18,7 +20,7 @@ mdlr('enge:psx:gamepad', ({ include }) => {
   /** @type {ButtonBytes} */
   const keyboardState = { lo: 0xff, hi: 0xff };
   const analogKeys = new Set();
-  const debugPad = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('debug-pad') === '1';
+  const debugPad = machine.params.get('debug-pad') === '1';
   const debugInput = (...args) => {
     if (debugPad) { console.log('[PAD]', ...args); }
   };
@@ -35,8 +37,86 @@ mdlr('enge:psx:gamepad', ({ include }) => {
     }
   }
 
-  /** @param {GamepadButton|undefined} b */
-  const buttonPressed = (b) => !!b?.pressed;
+  // The browser's buttons, in turns of two: a button's index, and the bit it clears in the pad's byte.
+  const LO_BUTTONS = [
+    14, 0x80, // left
+    15, 0x20, // right
+    12, 0x10, // up
+    13, 0x40, // down
+    8, 0x01,  // select
+    9, 0x08,  // start
+    10, 0x02, // L3
+    11, 0x04, // R3
+  ];
+  const HI_BUTTONS = [
+    3, 0x10, // triangle
+    1, 0x20, // circle
+    0, 0x40, // cross
+    2, 0x80, // square
+    4, 0x04, // l1
+    6, 0x01, // l2
+    5, 0x08, // r1
+    7, 0x02, // r2
+  ];
+
+  /**
+   * @param {Gamepad|null} pad - the browser's, if one is connected
+   * @param {number[]} map - LO_BUTTONS or HI_BUTTONS
+   * @returns {number} the bits of the buttons that are pressed
+   */
+  const pressedBits = (pad, map) => {
+    let bits = 0;
+    if (!pad) { return bits; }
+    for (let i = 0; i < map.length; i += 2) {
+      if (pad.buttons?.[map[i]]?.pressed) { bits |= map[i + 1]; }
+    }
+    return bits;
+  };
+
+  /**
+   * @param {Gamepad|null} pad - the browser's, if one is connected
+   * @param {number} index
+   * @returns {number} -1 to 1, 0 without that axis
+   */
+  const axisOf = (pad, index) => pad?.axes?.[index] || 0;
+
+  /**
+   * @param {number} x - of the left stick
+   * @param {number} y
+   * @returns {number} the bits of the direction buttons a digital pad has for it
+   */
+  const directionBits = (x, y) => {
+    let bits = 0;
+    if (x <= -0.4) { bits |= 0x80; } // left
+    if (x >= 0.4) { bits |= 0x20; } // right
+    if (y <= -0.4) { bits |= 0x10; } // up
+    if (y >= 0.4) { bits |= 0x40; } // down
+    return bits;
+  };
+
+  /**
+   * @param {number} value - of an axis
+   * @returns {number} as the pad gives it: 0 to 255, 128 in the middle
+   */
+  const stickByte = (value) => {
+    const within = Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
+    return Math.min(255, Math.round(128 + within * 128));
+  };
+
+  /**
+   * @param {number} pressed - the bits of the buttons that are
+   * @param {number} more - the bit of the button that adds
+   * @param {number} less - the bit of the one that takes away
+   * @returns {number} -1, 0 or 1
+   */
+  const betweenButtons = (pressed, more, less) => Number((pressed & more) !== 0) - Number((pressed & less) !== 0);
+
+  /**
+   * @param {string} more - the code of the key that adds
+   * @param {string} less - the code of the one that takes away
+   * @returns {number} -1, 0 or 1
+   */
+  const betweenKeys = (more, less) => Number(analogKeys.has(more)) - Number(analogKeys.has(less));
 
   /**
    * @param {Gamepad|null} pad - the browser's, if one is connected
@@ -45,46 +125,15 @@ mdlr('enge:psx:gamepad', ({ include }) => {
   const updateDevice = (pad, device) => {
     if (!device) { return; }
 
-    const {axes = [], buttons = []} = pad || {};
-    const axis = (index) => axes[index] || 0;
+    const x = axisOf(pad, 0), y = axisOf(pad, 1);
+    const lo = virtual.lo & keyboardState.lo;
+    device.lo = lo & ~pressedBits(pad, LO_BUTTONS) & ~(device.analogMode ? 0 : directionBits(x, y));
+    device.hi = virtual.hi & keyboardState.hi & ~pressedBits(pad, HI_BUTTONS);
 
-    let lo = virtual.lo & keyboardState.lo;
-    if (!device.analogMode && axis(0) <= -0.4) { lo &= ~0x80 } // left
-    if (!device.analogMode && axis(0) >= 0.4) { lo &= ~0x20 } // right
-    if (!device.analogMode && axis(1) <= -0.4) { lo &= ~0x10 } // up
-    if (!device.analogMode && axis(1) >= 0.4) { lo &= ~0x40 } // down
-
-    if (buttonPressed(buttons[14])) { lo &= ~0x80 } // left
-    if (buttonPressed(buttons[15])) { lo &= ~0x20 } // right
-    if (buttonPressed(buttons[12])) { lo &= ~0x10 } // up
-    if (buttonPressed(buttons[13])) { lo &= ~0x40 } // down
-
-    if (buttonPressed(buttons[8])) { lo &= ~0x01 } // select
-    if (buttonPressed(buttons[9])) { lo &= ~0x08 } // start
-    if (buttonPressed(buttons[10])) { lo &= ~0x02; } // L3
-    if (buttonPressed(buttons[11])) { lo &= ~0x04; } // R3
-    device.lo = lo;
-    const stickByte = value => Math.max(0, Math.min(255, Math.round(128 +
-      (Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0) * 128)));
-    const directions = virtual.lo & keyboardState.lo;
-    const leftX = ((directions & 0x20) ? 0 : 1) - ((directions & 0x80) ? 0 : 1);
-    const leftY = ((directions & 0x40) ? 0 : 1) - ((directions & 0x10) ? 0 : 1);
-    device.lx = stickByte(leftX || axis(0));
-    device.ly = stickByte(leftY || axis(1));
-    device.rx = stickByte(Number(analogKeys.has('KeyL')) - Number(analogKeys.has('KeyJ')) || axis(2));
-    device.ry = stickByte(Number(analogKeys.has('KeyK')) - Number(analogKeys.has('KeyI')) || axis(3));
-
-    let hi = virtual.hi & keyboardState.hi;
-    if (buttonPressed(buttons[3])) { hi &= ~0x10 } // triangle
-    if (buttonPressed(buttons[1])) { hi &= ~0x20 } // circle
-    if (buttonPressed(buttons[0])) { hi &= ~0x40 } // cross
-    if (buttonPressed(buttons[2])) { hi &= ~0x80 } // square
-
-    if (buttonPressed(buttons[4])) { hi &= ~0x04 } // l1
-    if (buttonPressed(buttons[6])) { hi &= ~0x01 } // l2
-    if (buttonPressed(buttons[5])) { hi &= ~0x08 } // r1
-    if (buttonPressed(buttons[7])) { hi &= ~0x02 } // r2
-    device.hi = hi;
+    device.lx = stickByte(betweenButtons(~lo, 0x20, 0x80) || x);
+    device.ly = stickByte(betweenButtons(~lo, 0x40, 0x10) || y);
+    device.rx = stickByte(betweenKeys('KeyL', 'KeyJ') || axisOf(pad, 2));
+    device.ry = stickByte(betweenKeys('KeyK', 'KeyI') || axisOf(pad, 3));
   };
 
   /** @param {SerialDevice} device - the port's */
@@ -105,8 +154,6 @@ mdlr('enge:psx:gamepad', ({ include }) => {
     if (pressed) { virtual[property] &= ~bit; }
     else { virtual[property] |= bit; }
   };
-
-  window.engeSetVirtualButton = setVirtualButton;
 
   const virtualPointers = new Map();
   const virtualButtons = new Map();

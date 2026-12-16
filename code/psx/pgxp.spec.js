@@ -1,13 +1,11 @@
 mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
 
   const { describe, it, expect, before, after } = test;
-  include('[decl]enge:psx');
-  const { stubWindow, setSearch } = include('enge:psx:test-window');
-
-  const globalNames = ['psx', 'cpu', 'map', 'ram', 'renderer', 'context', 'abort', 'hex', 'trace', 'calls',
-    'getCacheEntry', 'memRead32', 'memRead16', 'memWrite32', 'memWrite16', 'memWrite8', 'gte', 'pgxp', 'gpu', 'clearCodeCache',
-    'fastCache', 'invalidateCache', 'codeWords', 'invalidateCodeWord', 'nextPrimitive', 'pgxpMemFrac', 'pgxpGprFrac'];
-  const savedGlobals = {};
+  const { schedulerOf, cpuOf, rendererOf } = include('enge:psx:test-parts');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const shared = { 'enge:psx:state': { machine } };
+  const { map } = machine;
 
   // MIPS encodings used by the test programs
   const T0 = 8, T1 = 9, T2 = 10, T3 = 11, RA = 31;
@@ -45,9 +43,9 @@ mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
     words.forEach((word, i) => { map[(pc >>> 2) + i] = word; });
     cpu.gpr[RA] = 0x8000;
     /** @type {CacheEntry} */
-    const entry = getCacheEntry(pc);
-    let target = entry.code(psx);
-    if (target === entry) { target = entry.code(psx); } // first call only compiled
+    const entry = machine.getCacheEntry(pc);
+    let target = entry.code(machine.psx);
+    if (target === entry) { target = entry.code(machine.psx); } // first call only compiled
     return entry;
   };
 
@@ -55,65 +53,51 @@ mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
    * @param {number} addr - RAM address
    * @returns {number}
    */
-  const fracAt = (addr) => pgxp.fracAt(addr, map[(addr & 0x1fffff) >>> 2]);
+  const fracAt = (addr) => machine.pgxp.fracAt(addr, map[(addr & 0x1fffff) >>> 2]);
 
-  // a new instance each call (the later describes start from scratch)
-  const freshPgxp = () => include('enge:psx:pgxp');
-  const freshRec = () => include('enge:psx:rec');
+  // PGXP and the recompiler as the page's options make them
+  /**
+   * @param {string} search - the page's query string
+   * @returns {Pgxp}
+   */
+  const usePgxp = (search) => {
+    machine.params = new URLSearchParams(search);
+    Object.assign(machine, include('enge:psx:pgxp', shared));
+    Object.assign(machine, include('enge:psx:rec', shared));
+    return machine.pgxp;
+  };
+
+  // what usePgxp put in the machine, to go back to
+  const partsOfPgxp = () => {
+    const { pgxp, pgxpMemFrac, pgxpGprFrac, getCacheEntry } = machine;
+    return { pgxp, pgxpMemFrac, pgxpGprFrac, getCacheEntry };
+  };
 
   // the GPU tests' renderer; gpu.js binds its draw functions when included
-  let gpu, gpuRenderer, drawn;
-  let restoreWindow;
+  let gpu, gte, cpu, drawn;
 
   before(async () => {
-    for (const name of globalNames) { savedGlobals[name] = globalThis[name]; }
-    restoreWindow = stubWindow({ location: { href: '', search: '' } });
-    setSearch('?pgxp');
-    globalThis.abort = message => { throw new Error(`abort: ${message}`); };
-    // same as hex() in code/utils.js: keeps only the last `length` digits
-    globalThis.hex = (value, length) => ('00000000' + (value >>> 0).toString(16)).substr(-(length || 8));
-    globalThis.trace = () => {};
-    globalThis.calls = 0;
-    globalThis.clearCodeCache = () => {};
-    globalThis.nextPrimitive = () => {}; // provided by the renderer
-    globalThis.psx = { clock: 0, addEvent: () => ({}), setEvent: () => {} };
-    globalThis.context = { counter: 0 };
-    globalThis.cpu = { gpr: new Int32Array(32), dr: 0, dv: 0, istat: 0, raiseIrq(mask) { this.istat |= mask; } };
-    // RAM + scratchpad laid out like mmu.js: masked address / 4
-    globalThis.map = new Int32Array(0x02000000 >> 2);
-    globalThis.ram = new DataView(map.buffer, 0, 2 * 1024 * 1024);
-    globalThis.memRead32 = addr => map[(addr < 0x00800000 ? addr & 0x001fffff : addr) >>> 2];
-    globalThis.memWrite32 = (addr, data) => { map[(addr < 0x00800000 ? addr & 0x001fffff : addr) >>> 2] = data; };
+    machine.psx = schedulerOf();
+    cpu = machine.cpu = cpuOf();
+    const wrap = addr => addr < 0x00800000 ? addr & 0x001fffff : addr; // RAM and its mirrors
     const bytes = new DataView(map.buffer);
-    globalThis.memWrite16 = (addr, data) => bytes.setInt16(addr < 0x00800000 ? addr & 0x001fffff : addr, data, true);
-    globalThis.memRead16 = addr => bytes.getInt16(addr < 0x00800000 ? addr & 0x001fffff : addr, true);
-    globalThis.memWrite8 = (addr, data) => bytes.setInt8(addr < 0x00800000 ? addr & 0x001fffff : addr, data);
+    machine.memRead32 = addr => map[wrap(addr) >>> 2];
+    machine.memWrite32 = (addr, data) => { map[wrap(addr) >>> 2] = data; };
+    machine.memWrite16 = (addr, data) => bytes.setInt16(wrap(addr), data, true);
+    machine.memRead16 = addr => bytes.getInt16(wrap(addr), true);
+    machine.memWrite8 = (addr, data) => bytes.setInt8(wrap(addr), data);
 
-    globalThis.renderer = { fpsRenderCounter: 0, fpsCounter: 0 };
-    ({ gte: globalThis.gte } = include('enge:psx:gte'));
-    ({ pgxp: globalThis.pgxp, pgxpMemFrac: globalThis.pgxpMemFrac, pgxpGprFrac: globalThis.pgxpGprFrac } = freshPgxp());
-    ({ getCacheEntry: globalThis.getCacheEntry } = freshRec());
-    // compiled blocks use the code-invalidation globals rec.js publishes on window
-    for (const name of ['fastCache', 'invalidateCache', 'codeWords', 'invalidateCodeWord']) {
-      if (window[name]) { globalThis[name] = window[name]; }
-    }
-
-    globalThis.renderer = gpuRenderer = new Proxy({
+    machine.renderer = rendererOf({
       drawTriangle(data, c1, xy1, c2, xy2, c3, xy3) {
-        const frac = globalThis.gpu.pgxpFrac;
+        const frac = gpu.pgxpFrac;
         drawn.push(frac ? [frac[xy1], frac[xy2], frac[xy3]] : null);
       },
-    }, { get: (target, key) => target[key] || (() => {}) });
-    ({ gpu } = include('enge:psx:gpu'));
-    globalThis.renderer = { fpsRenderCounter: 0, fpsCounter: 0 };
-  });
-
-  after(async () => {
-    restoreWindow();
-    for (const name of globalNames) {
-      if (savedGlobals[name] === undefined) { delete globalThis[name]; }
-      else { globalThis[name] = savedGlobals[name]; }
-    }
+    });
+    ({ gte } = include('enge:psx:gte', shared));
+    machine.gte = gte;
+    usePgxp('?pgxp');
+    ({ gpu } = include('enge:psx:gpu', shared));
+    machine.gpu = gpu;
   });
 
   describe('GTE', () => {
@@ -209,15 +193,15 @@ mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
     });
 
     it('should not generate PGXP code when PGXP is disabled', async () => {
-      const enabled = pgxp;
-      globalThis.pgxp = { enabled: false };
+      const { pgxp } = machine;
+      machine.pgxp = { ...pgxp, enabled: false };
       try {
         cpu.gpr[T0] = DATA;
         const entry = runProgram([SWC2(SXY2, T0, 0), LW(T2, T0, 0), SW(T2, T0, 4), JR_RA, NOP]);
         expect(entry.code.toString().includes('pgxp')).to.eql(false);
       }
       finally {
-        globalThis.pgxp = enabled;
+        machine.pgxp = pgxp;
       }
     });
 
@@ -226,11 +210,6 @@ mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
   describe('GPU', () => {
 
     const LIST = 0x2000;
-
-    before(async () => {
-      globalThis.renderer = gpuRenderer;
-      globalThis.gpu = gpu;
-    });
 
     const runList = (packet) => {
       drawn = [];
@@ -243,7 +222,7 @@ mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
     it('should pass the fraction of precise vertices to the renderer', async () => {
       projectPoint();
       runList([0x20ffffff | 0, 0, 0x00100010, 0x00200020]);
-      pgxp.swc2(SXY2, LIST + 8); // vertex 1 written by the game with SWC2
+      machine.pgxp.swc2(SXY2, LIST + 8); // vertex 1 written by the game with SWC2
       expect(runList([0x20ffffff | 0, SXY_WORD, 0x00100010, 0x00200020])).to.eql([[SXY_FRAC | VALID, 0, 0]]);
     });
 
@@ -306,32 +285,18 @@ mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
     const LH = (rt, rs, off) => ((0x21 << 26) | (rs << 21) | (rt << 16) | (off & 0xffff)) >>> 0;
     const LHU = (rt, rs, off) => ((0x25 << 26) | (rs << 21) | (rt << 16) | (off & 0xffff)) >>> 0;
     const T4 = 12, T5 = 13;
-    const names = ['pgxp', 'pgxpMemFrac', 'pgxpGprFrac', 'getCacheEntry'];
-    const saved = {};
-    let cpuPgxp, cpuGetCacheEntry;
-
-    const use = () => { globalThis.pgxp = cpuPgxp; globalThis.getCacheEntry = cpuGetCacheEntry; };
+    let without, withCpu;
 
     before(async () => {
-      for (const name of names) { saved[name] = globalThis[name]; }
-      setSearch('?pgxp=cpu');
-      ({ pgxp: globalThis.pgxp, pgxpMemFrac: globalThis.pgxpMemFrac, pgxpGprFrac: globalThis.pgxpGprFrac } = freshPgxp());
-      ({ getCacheEntry: globalThis.getCacheEntry } = freshRec());
-      for (const name of ['fastCache', 'invalidateCache', 'codeWords', 'invalidateCodeWord']) {
-        if (window[name]) { globalThis[name] = window[name]; }
-      }
-      cpuPgxp = globalThis.pgxp;
-      cpuGetCacheEntry = globalThis.getCacheEntry;
+      without = partsOfPgxp();
+      usePgxp('?pgxp=cpu');
+      withCpu = partsOfPgxp();
     });
 
-    after(async () => {
-      setSearch('?pgxp');
-      for (const name of names) { globalThis[name] = saved[name]; }
-    });
+    after(async () => { Object.assign(machine, without); });
 
     // project, then run the program with t0 = buffer and store the result word (t4) at t0+4
     const run = (words, offset = 0x70) => {
-      use();
       projectPoint();
       cpu.gpr[T0] = DATA + offset;
       runProgram([MFC2(T1, SXY2), NOP, ...words, SW(T4, T0, 4), JR_RA, NOP]);
@@ -383,14 +348,13 @@ mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
     });
 
     it('should not generate ALU tracking without CPU mode', async () => {
-      globalThis.pgxp = saved.pgxp;
-      globalThis.getCacheEntry = saved.getCacheEntry;
+      Object.assign(machine, without);
       try {
         const entry = runProgram([ADDIU(T4, T1, 0x10), SLL(T3, T1, 16), OR(T4, T2, T3), JR_RA, NOP]);
         expect(entry.code.toString().includes('pgxp.alu')).to.eql(false);
       }
       finally {
-        use();
+        Object.assign(machine, withCpu);
       }
     });
 
@@ -401,34 +365,24 @@ mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
     const LUI = (rt, imm) => ((0x0f << 26) | (rt << 16) | (imm & 0xffff)) >>> 0;
     const ORI = (rt, rs, imm) => ((0x0d << 26) | (rs << 21) | (rt << 16) | (imm & 0xffff)) >>> 0;
     const SH = (rt, rs, off) => ((0x29 << 26) | (rs << 21) | (rt << 16) | (off & 0xffff)) >>> 0;
-    const saved = {};
-    const names = ['pgxp', 'pgxpMemFrac', 'pgxpGprFrac', 'getCacheEntry'];
-    let logs, debugPgxp, debugGetCacheEntry;
+    let logs, pgxp, without, withDebug;
     const savedLog = console.log;
 
     // linked-list packet at base: [header, cmd, xy0, xy1, xy2]
     const header = (base) => { map[base >>> 2] = ((4 << 24) | 0x00ffffff) | 0; map[(base >>> 2) + 1] = 0x20ffffff | 0; };
-    const drawList = (base) => { gpu.dmaTransferMode0401(base, 0); pgxp.report(); return window.pgxpStats || ''; };
+    const drawList = (base) => { gpu.dmaTransferMode0401(base, 0); return pgxp.report(); };
 
     before(async () => {
-      for (const name of names) { saved[name] = globalThis[name]; }
-      setSearch('?pgxp&debug-pgxp');
-      ({ pgxp: globalThis.pgxp, pgxpMemFrac: globalThis.pgxpMemFrac, pgxpGprFrac: globalThis.pgxpGprFrac } = freshPgxp());
-      ({ getCacheEntry: globalThis.getCacheEntry } = freshRec());
-      for (const name of ['fastCache', 'invalidateCache', 'codeWords', 'invalidateCodeWord']) {
-        if (window[name]) { globalThis[name] = window[name]; }
-      }
-      debugPgxp = globalThis.pgxp;
-      debugGetCacheEntry = globalThis.getCacheEntry;
+      without = partsOfPgxp();
+      pgxp = usePgxp('?pgxp&debug-pgxp');
+      withDebug = partsOfPgxp();
       logs = [];
       console.log = (...args) => logs.push(args.join(' '));
     });
 
     after(async () => {
       console.log = savedLog;
-      setSearch('?pgxp');
-      delete window.pgxpStats;
-      for (const name of names) { globalThis[name] = saved[name]; }
+      Object.assign(machine, without);
     });
 
     it('should count precise vertices and name the store that wrote the others', async () => {
@@ -472,13 +426,11 @@ mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
 
     it('should count polygons written to GP0 by the CPU', async () => {
       [0x20ffffff | 0, 0x00050005, 0x00100010, 0x00200020].forEach(w => gpu.wr32r1810(w));
-      pgxp.report();
-      expect((window.pgxpStats || '').includes('3 vertices in polygons written to GP0 by the CPU')).to.eql(true);
+      expect(pgxp.report().includes('3 vertices in polygons written to GP0 by the CPU')).to.eql(true);
     });
 
     it('should not generate the statistics code without ?debug-pgxp', async () => {
-      globalThis.getCacheEntry = saved.getCacheEntry;
-      globalThis.pgxp = saved.pgxp;
+      Object.assign(machine, without);
       try {
         cpu.gpr[T0] = DATA;
         const entry = runProgram([SW(T1, T0, 0), SH(T1, T0, 4), SWC2(SXY2, T0, 8), JR_RA, NOP]);
@@ -486,8 +438,7 @@ mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
         expect(entry.code.toString().includes('pgxp.pc')).to.eql(false);
       }
       finally {
-        globalThis.pgxp = debugPgxp;
-        globalThis.getCacheEntry = debugGetCacheEntry;
+        Object.assign(machine, withDebug);
       }
     });
 

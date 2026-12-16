@@ -13,6 +13,28 @@ export type PsxEvent = {
   cb: (self: PsxEvent, clock: number) => void;
 };
 
+export type Scheduler = {
+  /** cycles so far */
+  clock: number;
+  /** when the next event is due */
+  eventClock: number;
+  /** runs it after that many cycles */
+  addEvent: (clocks: number, cb: (self: PsxEvent, clock: number) => void) => PsxEvent;
+  /** again, counted from when it was due */
+  updateEvent: (event: PsxEvent, clocks: number) => PsxEvent;
+  /** again, counted from now */
+  setEvent: (event: PsxEvent, clocks: number) => PsxEvent;
+  /** not any more */
+  unsetEvent: (event: PsxEvent) => PsxEvent | undefined;
+  /** how long ago it was set */
+  eventCycles: (event: PsxEvent) => number;
+  /** runs what is due, and gives the block to go on with */
+  handleEvents: (entry: CacheEntry) => CacheEntry;
+  /** for a save state */
+  getState: () => object;
+  setState: (state: object) => void;
+};
+
 /** One block of code, by the address it starts at (`getCacheEntry` of `enge:psx:rec`). */
 export type CacheEntry = {
   /** Address of the block's first instruction */
@@ -26,7 +48,7 @@ export type CacheEntry = {
 };
 
 /** Runs a block and gives the entry to run next. */
-export type BlockCode = (psx: unknown) => CacheEntry;
+export type BlockCode = (psx: Scheduler) => CacheEntry;
 
 export type SerialDevice = {
   /** the pad's first button byte, a bit cleared for each one pressed */

@@ -251,11 +251,12 @@
 		</div>
 	</div>
 
-	<!-- <script type="text/javascript" src="https://localhost/bundle/unit/enge:psx:webgl"></script> -->
+	<!-- <script type="text/javascript" src="https://localhost/bundle/unit/enge:page:webgpu"></script> -->
 <script type="text/javascript" src="index-webgpu.js?v=webgpu-experimental-1"></script>
 <script>
 window.addEventListener('load', async () => {
-  try { await window.startWebGPU(); }
+  // index-webgpu.js starts by itself; one built before it did exports startWebGPU() to be called here
+  try { await window.startWebGPU?.(); }
   catch (error) { console.error(error); alert('WebGPU startup failed: ' + error.message); }
 });
 </script>

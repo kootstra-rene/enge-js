@@ -1,8 +1,8 @@
 mdlr('enge:psx:serial-device', ({ include }) => {
 
-  const { encode } = include('core:base64');
-
-  include('[decl]enge:psx');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { hex } = include('enge:hex');
 
   const memory = new Uint8Array(128 * 1024);
   const writeBuffer = new Uint8Array(128);
@@ -29,6 +29,97 @@ mdlr('enge:psx:serial-device', ({ include }) => {
   // Bit 3 is the no-write-yet/new-card status. It stays set across reads and
   // clears after the card accepts a write, matching DuckStation and PCSX-ReARMed.
   let memoryCardFlag = 0x08;
+
+  const ACTUATORS = [[1, 2, 0, 10], [1, 1, 1, 20]]; // the reply to 46h, by what is asked
+  const MODES = [4, 7];                             // that to 4Ch
+
+  // what a byte of a command does to a DualShock
+  /**
+   * @param {number} byte - what the console sends
+   * @param {number} index - its place in the command
+   */
+  const configure = (byte, index) => {
+    const flag = byte === 0 || byte === 1;
+    if (index === 2 && mode === 0x43 && flag) { config = byte === 1; }
+    if (!commandConfig) { return; }
+    if (mode === 0x4d && index >= 2 && index < 8) { rumbleMap[index - 2] = byte; }
+    if (index !== 2) { return; }
+    switch (mode) {
+      case 0x44:
+        if (flag) { analog = byte === 1; }
+        break;
+      case 0x46:
+        response.splice(2, 4, ...(ACTUATORS[byte] ?? [0, 0, 0, 0]));
+        break;
+      case 0x4c:
+        response[3] = MODES[byte] ?? 0;
+        break;
+    }
+  };
+
+  /**
+   * The card's side of a read (52h), where its reply depends on what it was sent.
+   * @param {number} index - the byte's place in the command
+   * @returns {number}
+   */
+  const cardReadByte = (index) => {
+    if (index >= 9 && index < 137) {
+      const data = memory[(addr * 128) + index - 9];
+      checkSum ^= data;
+      return data;
+    }
+    switch (index) {
+      case 4: return received[3];
+      case 7:
+        addr = (received[3] << 8) | received[4];
+        checkSum = received[3];
+        return received[3];
+      case 8:
+        checkSum ^= received[4];
+        return received[4];
+      case 137: return checkSum & 0xff;
+      default: return -1;
+    }
+  };
+
+  /**
+   * The card's side of a write (57h).
+   * @param {number} index - the byte's place in the command
+   * @param {number} byte - what the console sends
+   * @returns {number}
+   */
+  const cardWriteByte = (index, byte) => {
+    if (index >= 5 && index < 133) {
+      writeBuffer[index - 5] = byte;
+      checkSum ^= byte;
+      return 0;
+    }
+    switch (index) {
+      case 3:
+        // The address MSB is sent while the card returns 00h.
+        checkSum = byte;
+        return 0;
+      case 4:
+        checkSum ^= byte;
+        addr = (received[3] << 8) | byte;
+        return received[3];
+      case 133:
+        endCardWrite(byte);
+        return 0;
+      default: return -1;
+    }
+  };
+
+  /** @param {number} expected - the checksum the console sends */
+  const endCardWrite = (expected) => {
+    if (expected !== (checkSum & 0xff)) {
+      memoryCardFlag |= 0x04;
+      return;
+    }
+    memory.set(writeBuffer, addr * 128);
+    memoryCardFlag &= ~0x08;
+    machine.saveMemoryCard(id + 1, memory);
+  };
 
   return {
     lo: 0xff,
@@ -113,82 +204,12 @@ mdlr('enge:psx:serial-device', ({ include }) => {
      */
     sendReceiveByte: byte => {
       const index = received.length;
-      if (dualShock && index === 2) {
-        if (mode === 0x43 && (byte === 0 || byte === 1)) { config = byte === 1; }
-        if (commandConfig && mode === 0x44 && (byte === 0 || byte === 1)) { analog = byte === 1; }
-        if (commandConfig && mode === 0x46) {
-          response.splice(2, 4, ...(byte === 0 ? [1, 2, 0, 10] : byte === 1 ? [1, 1, 1, 20] : [0, 0, 0, 0]));
-        }
-        if (commandConfig && mode === 0x4c) { response[3] = byte === 0 ? 4 : byte === 1 ? 7 : 0; }
-      }
-      if (dualShock && commandConfig && mode === 0x4d && index >= 2 && index < 8) {
-        rumbleMap[index - 2] = byte;
-      }
+      if (dualShock) { configure(byte, index); }
       if (response.length <= 0) { console.log(`#${id}: reading unexpected in mode $${hex(mode, 2)}`); }
       let data = response.shift() || 0;
 
-      if (mode === 0x52) {
-        if (data === -1) {
-          const dataIndex = received.length;
-          switch (true) {
-            case (dataIndex === 4):
-              data = received[3];
-              break;
-            case (dataIndex === 7):
-              data = received[3];
-              addr = (received[3] << 8) | received[4];
-              checkSum = data;
-              break;
-            case (dataIndex === 8):
-              data = received[4];
-              checkSum ^= data;
-              break;
-
-            case (dataIndex >= 9 && dataIndex < 137):
-              const offset = (addr * 128) + dataIndex - 9;
-              data = memory[offset];
-              checkSum ^= data;
-              break;
-
-            case (dataIndex === 137):
-              data = checkSum & 0xff;
-              break;
-          }
-        }
-      }
-      if (mode === 0x57) {
-        if (data === -1) {
-          const dataIndex = received.length;
-          switch (true) {
-            case (dataIndex === 3):
-              // The address MSB is sent while the card returns 00h.
-              data = 0x00;
-              checkSum = byte;
-              break;
-            case (dataIndex === 4):
-              data = received[3];
-              checkSum ^= byte;
-              addr = (received[3] << 8) | byte;
-              break;
-            case (dataIndex >= 5 && dataIndex < 133):
-              data = 0;
-              writeBuffer[dataIndex - 5] = byte;
-              checkSum ^= byte;
-              break;
-            case (dataIndex === 133):
-              data = 0;
-              if (byte === (checkSum & 0xff)) {
-                memory.set(writeBuffer, addr * 128);
-                memoryCardFlag &= ~0x08;
-                localStorage.setItem(`card${id + 1}`, encode(memory));
-              }
-              else {
-                memoryCardFlag |= 0x04;
-              }
-              break;
-          }
-        }
-      }
+      if (data === -1 && mode === 0x52) { data = cardReadByte(index); }
+      if (data === -1 && mode === 0x57) { data = cardWriteByte(index, byte); }
 
       received.push(byte);
       return data & 0xff;

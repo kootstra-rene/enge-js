@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:cpu-mips', ({ include, test }) => {
 
-  const { describe, it, xit, expect, beforeEach, after } = test;
+  const { describe, it, xit, expect, beforeEach } = test;
 
   // Ported from the nugget cpu tests (https://github.com/pcsx-redux/nugget,
   // tests/cpu, MIT), which check the R3000A behaviour on real hardware. The
@@ -193,7 +193,6 @@ mdlr('[test]enge:psx:cpu-mips', ({ include, test }) => {
     fn = load(LOADS + LWLR + LINKS + BRANCHBRANCH);
   });
 
-  after(async () => { m?.dispose(); });
 
   const hilo = (body) => {
     const { labels } = m.asm(0x80018000, `test: ${HILO(body)}`);

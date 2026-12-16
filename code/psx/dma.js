@@ -1,8 +1,11 @@
 mdlr('enge:psx:dma', ({ include }) => {
 
-  include('[decl]enge:psx');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { psx, cpu, cdr, mdc, gpu } = machine;
+  const { hex } = include('enge:hex');
 
-  const dmaDebug = new URLSearchParams(window.location.search).has('debug-cd');
+  const dmaDebug = machine.params.has('debug-cd');
   const dmaLog = (...args) => {
     if (dmaDebug) { console.debug('[DMA]', ...args); }
   };
@@ -85,7 +88,7 @@ mdlr('enge:psx:dma', ({ include }) => {
           r1080n = r1080 + (transferSize << 2);
           break;
 
-        default: abort(hex(ctrl));
+        default: machine.abort(hex(ctrl));
       }
 
       setEvent(eventDMA0, ((transferSize * 0x110) / 0x100) >>> 0);
@@ -108,7 +111,7 @@ mdlr('enge:psx:dma', ({ include }) => {
           r1090n = r1090 + (transferSize << 2);
           break;
 
-        default: abort(hex(ctrl));
+        default: machine.abort(hex(ctrl));
       }
 
     }
@@ -209,7 +212,7 @@ mdlr('enge:psx:dma', ({ include }) => {
           linkedListStep();
           return;
 
-        default: abort(hex(ctrl));
+        default: machine.abort(hex(ctrl));
       }
 
       setEvent(eventDMA2, ((transferSize * 0x110) / 0x100) >>> 0);
@@ -242,7 +245,7 @@ mdlr('enge:psx:dma', ({ include }) => {
           r10b0n = r10b0 + (transferSize << 2);
           break;
 
-        default: abort(hex(ctrl));
+        default: machine.abort(hex(ctrl));
       }
 
       // trigger bit clears once the transfer starts
@@ -266,15 +269,15 @@ mdlr('enge:psx:dma', ({ include }) => {
 
       switch (ctrl) {
         case 0x01000000:
-        case 0x01000200: transferSize = spu.dmaTransferMode0200(r10c0, r10c4);
+        case 0x01000200: transferSize = machine.spu.dmaTransferMode0200(r10c0, r10c4);
           r10c0n = r10c0 + (transferSize << 2);
           break;
         case 0x01000001:
-        case 0x01000201: transferSize = spu.dmaTransferMode0201(r10c0, r10c4);
+        case 0x01000201: transferSize = machine.spu.dmaTransferMode0201(r10c0, r10c4);
           r10c0n = r10c0 + (transferSize << 2);
           break;
 
-        default: abort(hex(ctrl));
+        default: machine.abort(hex(ctrl));
       }
 
       setEvent(eventDMA4, ((transferSize * 0x420) / 0x100) >>> 0);

@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:gte-latency', ({ include, test }) => {
 
-  const { describe, it, xit, expect, before, after } = test;
+  const { describe, it, xit, expect, before } = test;
 
   // Ported from the nugget GTE input-register latency tests
   // (https://github.com/pcsx-redux/nugget, tests/gte-latency*, MIT). On the
@@ -994,7 +994,6 @@ mdlr('[test]enge:psx:gte-latency', ({ include, test }) => {
       `).labels;
       m.call(labels.gte_enable);
     });
-    after(async () => { m?.dispose(); });
 
     const call = (addr, uncached, ...args) => m.call(uncached ? ((addr & 0x1fffffff) | 0xa0000000) >>> 0 : addr, ...args).v0;
 

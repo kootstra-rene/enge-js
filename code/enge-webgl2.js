@@ -1,6 +1,13 @@
 mdlr('enge:webgl2', ({ include }) => {
 
-  const { createVertexBuffer } = include('enge:webgl2:utils');
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  const { settings } = machine;
+
+  // The id of the primitive being drawn, for the depth test: set here, and written in each vertex by
+  // enge:webgl2:utils.
+  const drawing = { primitiveId: 0 };
+  const { createVertexBuffer } = include('enge:webgl2:utils', { 'enge:psx:state': { machine }, '::inject': { drawing } });
   const { link } = include('core:glsl:program');
   const shaders = include('[glsl]enge:webgl2:shaders');
 
@@ -112,7 +119,7 @@ mdlr('enge:webgl2', ({ include }) => {
     });
   }
   catch (e) {
-    return abort();
+    return machine.abort();
   }
 
   const [ONE, ZERO, CONSTANT_ALPHA, BLEND, FUNC_ADD, STENCIL_TEST, FRAMEBUFFER, READ_FRAMEBUFFER, DRAW_FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, RGBA, UNSIGNED_BYTE, NEAREST, COLOR_BUFFER_BIT]
@@ -218,7 +225,7 @@ mdlr('enge:webgl2', ({ include }) => {
     let umin = 0x7fff, vmin = 0x7fff, umax = -0x8000, vmax = -0x8000;
     for (let k = 0; k < count; ++k) {
       const word = data[2 + k * per];
-      const u = (word & 255) + gpu.quadU, v = ((word >>> 8) & 255) + gpu.quadV;
+      const u = (word & 255) + machine.gpu.quadU, v = ((word >>> 8) & 255) + machine.gpu.quadV;
       if (u < umin) { umin = u; }
       if (u > umax) { umax = u; }
       if (v < vmin) { vmin = v; }
@@ -369,9 +376,9 @@ mdlr('enge:webgl2', ({ include }) => {
   const syncTextureSource = (cl, u0, u1, v0, v1) => {
     if (!dirtyCount) { return; }
 
-    const status = gpu.status;
-    if (u0 < 0 || u1 > 255 || (gpu.twin & 0x000000ff)) { u0 = 0; u1 = 255; }
-    if (v0 < 0 || v1 > 255 || (gpu.twin & 0x0000ff00)) { v0 = 0; v1 = 255; }
+    const status = machine.gpu.status;
+    if (u0 < 0 || u1 > 255 || (machine.gpu.twin & 0x000000ff)) { u0 = 0; u1 = 255; }
+    if (v0 < 0 || v1 > 255 || (machine.gpu.twin & 0x0000ff00)) { v0 = 0; v1 = 255; }
 
     const mode = (status >>> 7) & 3;
     const shift = mode === 0 ? 2 : mode === 1 ? 1 : 0;
@@ -507,7 +514,7 @@ mdlr('enge:webgl2', ({ include }) => {
       flushVertexBuffer();
       invalidateMaskDepth();
 
-      const mask = (gpu.status >>> 11) & 3;
+      const mask = (machine.gpu.status >>> 11) & 3;
       if (mask) { return this.moveImageMasked(sx, sy, dx, dy, w, h, mask); }
 
       // blit from vram -> vramShadow
@@ -593,7 +600,7 @@ mdlr('enge:webgl2', ({ include }) => {
 
       // GP0(E6h): set mask forces bit 15, check mask keeps pixels that have
       // it; the check reads vramShadow, so bring the target area up to date
-      const mask = (gpu.status >>> 11) & 3;
+      const mask = (machine.gpu.status >>> 11) & 3;
       if (mask & 2) {
         gl_bindFramebuffer(READ_FRAMEBUFFER, fb_vram);
         gl_bindFramebuffer(DRAW_FRAMEBUFFER, fb_vramShadow);
@@ -766,12 +773,12 @@ mdlr('enge:webgl2', ({ include }) => {
       c2 = getColor(data, c2);
       c3 = getColor(data, c3);
 
-      const u1 = ((data[uv1] >>> 0) & 255) + gpu.quadU;
-      const v1 = ((data[uv1] >>> 8) & 255) + gpu.quadV;
-      const u2 = ((data[uv2] >>> 0) & 255) + gpu.quadU;
-      const v2 = ((data[uv2] >>> 8) & 255) + gpu.quadV;
-      const u3 = ((data[uv3] >>> 0) & 255) + gpu.quadU;
-      const v3 = ((data[uv3] >>> 8) & 255) + gpu.quadV;
+      const u1 = ((data[uv1] >>> 0) & 255) + machine.gpu.quadU;
+      const v1 = ((data[uv1] >>> 8) & 255) + machine.gpu.quadV;
+      const u2 = ((data[uv2] >>> 0) & 255) + machine.gpu.quadU;
+      const v2 = ((data[uv2] >>> 8) & 255) + machine.gpu.quadV;
+      const u3 = ((data[uv3] >>> 0) & 255) + machine.gpu.quadU;
+      const v3 = ((data[uv3] >>> 8) & 255) + machine.gpu.quadV;
 
       if (data[0] & 0x04000000) {
         syncTextureSource(cl,
@@ -790,7 +797,7 @@ mdlr('enge:webgl2', ({ include }) => {
       else if (filtersActive) { buffer.setPrimitive(0, 0, 0, 0, 0); }
 
       // PGXP: add the 1/16-pixel fraction carried from the GTE (polygons only)
-      const pgxpFrac = gpu.pgxpFrac;
+      const pgxpFrac = machine.gpu.pgxpFrac;
       if (pgxpFrac) {
         addPreciseVertices(buffer, pgxpFrac, x1, y1, xy1, u1, v1, c1, x2, y2, xy2, u2, v2, c2, x3, y3, xy3, u3, v3, c3, cl);
         return;
@@ -822,14 +829,14 @@ mdlr('enge:webgl2', ({ include }) => {
 
       var tl = tx + 0;
       var tr = tx + w;
-      if (gpu.txflip) {
+      if (machine.gpu.txflip) {
         tl = tx + 1;
         tr = tx + 1 - w;
       }
 
       var tt = ty + 0;
       var tb = ty + h;
-      if (gpu.tyflip) {
+      if (machine.gpu.tyflip) {
         tt = ty + 1;
         tb = ty + 1 - h;
       }
@@ -936,7 +943,7 @@ mdlr('enge:webgl2', ({ include }) => {
       this.programDisplay = getDisplayProgram(this, settings.fmvFilter | 0, screenFilterActive(0) ? settings.screenFilter | 0 : 0);
       this.setTransparencyMode(4, this.programDisplay);
 
-      const area = gpu.getDisplayArea();
+      const area = machine.gpu.getDisplayArea();
 
       switch (this.mode) {
         case 'clut4':
@@ -959,7 +966,7 @@ mdlr('enge:webgl2', ({ include }) => {
           area.y += (overscany >> 1);
           area.w -= (overscanx >> 0);
           area.h -= (overscany >> 0);
-          showDisplay(this, (gpu.status >> 21) & 0b101, area);
+          showDisplay(this, (machine.gpu.status >> 21) & 0b101, area);
           break;
       }
     }
@@ -1034,7 +1041,7 @@ mdlr('enge:webgl2', ({ include }) => {
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl_bindFramebuffer(FRAMEBUFFER, null);
 
-    primitiveId = 1;
+    drawing.primitiveId = 1;
     maskDepthValid = false;
     gl_disable(gl.DEPTH_TEST);
   }
@@ -1095,8 +1102,9 @@ mdlr('enge:webgl2', ({ include }) => {
   // 32767, draw what is queued and restart at 1 with a cleared depth buffer
   // (everything with an older id is then already in vram, so order holds)
   const MAX_PRIMITIVE_ID = 32767;
+  /** @param {boolean} [samePacket] - whether it is a next pass of the same packet */
   const nextPrimitive = (samePacket = false) => {
-    if (++primitiveId > MAX_PRIMITIVE_ID) {
+    if (++drawing.primitiveId > MAX_PRIMITIVE_ID) {
       flushVertexBuffer();
       flushDepth();
     }
@@ -1110,7 +1118,7 @@ mdlr('enge:webgl2', ({ include }) => {
   const getVertexBuffer = (renderer, data) => {
     updateMaskMode();
 
-    let mode = (data[0] & 0x02000000) ? ((gpu.status >> 5) & 3) : 4;
+    let mode = (data[0] & 0x02000000) ? ((machine.gpu.status >> 5) & 3) : 4;
 
     if (mode !== 4 && mode !== $mode) {
       flushVertexBuffer();
@@ -1168,7 +1176,7 @@ mdlr('enge:webgl2', ({ include }) => {
   let maskDepthValid = false;
 
   const updateMaskMode = () => {
-    const mask = (gpu.status >>> 11) & 3;
+    const mask = (machine.gpu.status >>> 11) & 3;
     if (mask === $maskMode) { return; }
     flushVertexBuffer();
     // leaving check mask: drop the depth marks so masked pixels can be drawn
@@ -1342,7 +1350,7 @@ mdlr('enge:webgl2', ({ include }) => {
    */
   const showDisplay = (renderer, mode, region = { x: 0, y: 0, w: 1024, h: 512 }) => {
     const program = renderer.programDisplay;
-    const area = gpu.getDisplayArea();
+    const area = machine.gpu.getDisplayArea();
     const screenFilter = screenFilterActive(mode) ? (settings.screenFilter | 0) : 0;
     const hybrid = settings.quality > 1;
     // output scale: quality, or 4x at quality 1; one doubling per factor 2
@@ -1752,7 +1760,7 @@ mdlr('enge:webgl2', ({ include }) => {
     const old = [vram, vramDepth, vramShadow];
     attachVramTextures(t, n);
     old.forEach(texture => gl.deleteTexture(texture));
-    applyScaleUniforms(window.renderer);
+    applyScaleUniforms(renderer);
     flushDepth(); // the new depth buffer starts cleared (and mask depth is rebuilt)
   }
 
@@ -1773,16 +1781,18 @@ mdlr('enge:webgl2', ({ include }) => {
   gl_bindFramebuffer(FRAMEBUFFER, null);
 
 
-  // The id of the primitive being drawn, for the depth test: a global, as enge:webgl2:utils
-  // (addVertex) reads it too. Only this renderer sets it.
-  window.primitiveId = 0;
-  window.nextPrimitive = nextPrimitive;
+  const renderer = new WebGLRenderer();
+  renderer.variant = 'webgl2';
 
-  window.renderer = new WebGLRenderer();
-  window.renderer.variant = 'webgl2';
+  return { renderer, nextPrimitive };
 })
 
-mdlr('enge:webgl2:utils', () => {
+mdlr('enge:webgl2:utils', ({ include }) => {
+
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+  /** @type {{ drawing: { primitiveId: number } }} */
+  const { drawing } = include('::inject');
 
   /**
    * @typedef {Uint8Array & VertexBufferMethods} VertexBuffer - vertices of queued primitives
@@ -1830,13 +1840,13 @@ mdlr('enge:webgl2:utils', () => {
       const h = index >> 1, w = index >> 2;
       f32[w + 0] = x;
       f32[w + 1] = y;
-      f32[w + 2] = primitiveId;
+      f32[w + 2] = drawing.primitiveId;
       i16[h + 6] = u;
       i16[h + 7] = v;
       u32[w + 4] = c;
-      u32[w + 5] = gpu.twin;
+      u32[w + 5] = machine.gpu.twin;
       u16[h + 12] = cl;
-      buffer[index + 26] = ((gpu.status >> 7) & 3) | ((gpu.status & 31) << 2);
+      buffer[index + 26] = ((machine.gpu.status >> 7) & 3) | ((machine.gpu.status & 31) << 2);
       // flags and UV limits are only read by the filter shaders
       if (bytesPerVertex === 36) {
         buffer[index + 27] = flags;
@@ -1899,12 +1909,17 @@ mdlr('enge:webgl2:utils', () => {
 
 mdlr('enge:psx:webgl2', ({ include }) => {
 
-  Object.assign(window,
-    include('enge:utils'),
-  );
+  const { machine } = include('enge:psx:state');
+  const shared = { 'enge:psx:state': { machine } };
+  const { settings } = include('enge:settings');
+  machine.settings = settings;
 
-  include('enge:webgl2');
-  include('enge:psx');
+  const { renderer, nextPrimitive } = include('enge:webgl2', shared);
+  machine.renderer = renderer;
+  machine.nextPrimitive = nextPrimitive;
+
+  const { init } = include('enge:psx', shared);
+  return { init };
 
 })
 

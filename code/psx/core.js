@@ -1,5 +1,8 @@
 mdlr('enge:psx:core', ({ include }) => {
 
+  include('[decl]enge:psx:state');
+  const { machine } = include('enge:psx:state');
+
   let lastId = 0;
 
   const events = [];
@@ -89,7 +92,7 @@ mdlr('enge:psx:core', ({ include }) => {
 
     psx.eventClock = eventClock;
 
-    return cpuInterrupt(entry);
+    return machine.cpuInterrupt(entry);
   }
 
   // Events contain callbacks and therefore cannot be serialized directly.

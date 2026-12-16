@@ -15,7 +15,6 @@ mdlr('[test]enge:psx:gpu-hardware', ({ include, test }) => {
 
   let m, g;
   const fresh = () => { m = createMachine(); g = gpuHelpers(m); };
-  after(async () => { m?.dispose(); });
 
   // ASSERT_STAT_EQ(expected, mask)
   const statEq = (expected, mask) => expect(hex(g.gpuStatus() & mask)).to.eql(hex(expected));
