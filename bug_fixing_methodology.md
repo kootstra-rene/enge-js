@@ -33,7 +33,7 @@ You should use playwright to interact with the browser. Feel free to add code or
 
 Only use one browser at a time and show the browser to me so I can help navigate the game and trigger complex issues. 
 
-when making pr's dont update docs/*.js files directly only make changes that can be rebuilt from code/ from build.sh by the maintainer. You can test locally by using the same build script and a docker container to bundle the javascript files.
+when making pr's dont update docs/*.js files directly only make changes that can be rebuilt from code/ by the maintainer, as SERVER.md says under Building. You can test locally by building them the same way.
 
 don't annoy the maintaner of https://github.com/kootstra-rene/enge-js and ask the user to create prs from branches you made and provide them with a link to do so that way they can be human reviewed, make sure to provide a paragraph suggesting your change that can be used as the body of the PR.
 ```

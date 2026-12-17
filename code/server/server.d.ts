@@ -24,3 +24,35 @@ export type Routes = {
 export type Headers = {
   [key: string]: string | undefined;
 };
+
+/** What the server as a program is told on its command line. */
+export type CliOptions = {
+  port: number;
+  /** The emulator's own files */
+  docs: string;
+  /** The games and BIOS images */
+  games: string;
+  /** Where the saves are kept */
+  cloud: string;
+  /** Whether it serves plain HTTP, and not HTTPS */
+  http: boolean;
+  /** The file of the certificate's key */
+  key: string;
+  /** The certificate's */
+  cert: string;
+  /** Whether the certificate is the server's to make */
+  own: boolean;
+};
+
+/** What `createRouter` gives: always one answer to a request. */
+export type ServerRouter = {
+  match: (descriptor: object, stream: Stream, headers: Headers) => (() => Promise<void>)[];
+};
+
+/** A port to open, as Node's http and https servers are. */
+export type Listener = {
+  listen: (port: number, host: string, listening: () => void) => unknown;
+  once: (event: string, handler: (error: Error) => void) => unknown;
+  close: (closed: () => void) => unknown;
+  address: () => { port: number };
+};

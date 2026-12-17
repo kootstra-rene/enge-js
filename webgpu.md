@@ -1,6 +1,6 @@
 # Experimental native WebGPU renderer
 
-Build the WebGPU bundle with `./build.sh` (requires the configured mdlr bundler), then open <http://localhost:8000/index-webgpu.html> in a browser with WebGPU enabled. Use Cloud to load the BIOS and a game, and import the same memory-card file used for WebGL testing. The WebGL and WebGL2 pages remain available.
+Build the WebGPU bundle as [SERVER.md](SERVER.md#building) says, then open <http://localhost:8000/index-webgpu.html> in a browser with WebGPU enabled. Use Cloud to load the BIOS and a game, and import the same memory-card file used for WebGL testing. The WebGL and WebGL2 pages remain available.
 
 This backend draws PSX lines, triangles, rectangles, textures, and blended pixels through WebGPU render pipelines and WGSL shaders. It does not use a hidden WebGL renderer or copy WebGL screenshots into WebGPU. Command interpretation, geometry generation, raw-texture handling, and opaque/semi-transparent passes derive from the current working WebGL1 renderer.
 
@@ -10,7 +10,7 @@ This backend draws PSX lines, triangles, rectangles, textures, and blended pixel
 - `docs/index-webgpu.html`: separate experimental entry page using the existing controls.
 - `docs/index-webgpu.js`: locally generated test bundle; regenerate from backing source.
 - `code/psx/index.js`: recognises WebGPU as a separate save-state variant.
-- `build.sh`: includes the `enge:page:webgpu` bundle target.
+- `build.json`: includes the `enge:page:webgpu` bundle target.
 
 ## Current capabilities
 
