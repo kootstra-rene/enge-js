@@ -655,6 +655,10 @@ mdlr('enge:psx:gte', ({ include }) => {
   };
 
   const gte = {
+    /**
+     * @param {number} regId - the register, 0..63
+     * @param {number} [at] - when it is read, in instructions; left out, as it is now
+     */
     get: (regId, at) => {
       switch (regId) {
         case 0x01: // VZ0..VZ2 read back sign-extended
@@ -692,12 +696,21 @@ mdlr('enge:psx:gte', ({ include }) => {
       }
     },
 
+    /**
+     * @param {number} regId - the register, 0..63
+     * @param {number} data
+     * @param {number} [at] - when it is written, in instructions; left out, no late write is kept
+     */
     set: (regId, data, at) => {
       if (at !== undefined && lateRegs.has(regId)) { lateWrites.set(regId, { at, old: gte.get(regId) }); }
       if (regId === 0x1e) { lzcsAt = at; lzcrBefore = lzcr; }
       setQuiet(regId, data);
     },
 
+    /**
+     * @param {number} commandId - the COP2 command word
+     * @param {number} [at] - when the command runs, in instructions; left out, late writes don't apply
+     */
     command: (commandId, at) => withLateWrites(commandId, at, () => {
       sf = (commandId >> 19) & 1 ? 4096.0 : 1.0;
       isf = (commandId >> 19) & 1 ? 1.0 : 4096.0;
