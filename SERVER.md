@@ -9,7 +9,7 @@ The repository includes a Node server that combines the three services needed fo
 ## Requirements
 
 - Node.js 18 or newer
-- a `games/` directory, or a symlink named `games` pointing to one
+- a `games/` directory, a symlink named `games` pointing to one, or another folder named with `--games`
 
 The server uses only Node.js built-in modules. It generates its HTTPS certificate with Node's built-in crypto library; neither npm dependencies nor a separately installed OpenSSL executable are needed. `server.js` is built from the mdlr modules in `code/server/`: change those, not the file ([Source](#source)).
 

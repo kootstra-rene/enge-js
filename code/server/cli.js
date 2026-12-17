@@ -39,6 +39,9 @@ mdlr('enge:server:cli', ({ include }) => {
 
   const start = async () => {
     const options = parseOptions(process.argv.slice(2));
+    if (!await exists(options.games)) {
+      throw new Error(`There is no folder with games at ${path.resolve(options.games)}: name yours with --games <folder>`);
+    }
     const router = await createRouter(options);
     const server = createListener(router, options.http ? null : await tlsOf(options), console.log);
     await new Promise((resolve, reject) => {
