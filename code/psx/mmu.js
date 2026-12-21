@@ -18,7 +18,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
 
   /**
    * @param {number} addr - physical address of an i/o register
-   * @returns {number|boolean|undefined} the byte read; false for an odd spu byte, undefined for an unmapped register
+   * @returns {number} the byte read: of an odd spu address the halfword's high byte (the spu sits on a 16-bit bus), 0 for a register no case handles
    */
   const hwRead8 = (addr) => {
     const reg = addr & 0x3fff;
@@ -31,7 +31,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
       case reg >= 0x1100 && reg < 0x1130:
         return rtc.rd32(reg);
       case reg >= 0x1C00 && reg < 0x2000:
-        return !(reg & 1) && machine.spu.getInt16(reg);
+        return machine.spu.getInt16(reg & ~1) >> ((reg & 1) << 3);
     }
 
     switch (addr & 0x3fff) {
@@ -59,7 +59,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
           psx.clock += 10;
           return map8[addr >>> 0];
         }
-        break;
+        return 0;
     }
   }
 
@@ -95,7 +95,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
 
   /**
    * @param {number} addr - physical address of an i/o register
-   * @returns {number|undefined} the halfword read, undefined for an unmapped register
+   * @returns {number} the halfword read, 0 for a register no case handles
    */
   const hwRead16 = (addr) => {
     const reg = addr & 0x3fff;
@@ -108,7 +108,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
       case reg >= 0x1100 && reg < 0x1130:
         return rtc.rd32(reg);
       case reg >= 0x1C00 && reg < 0x2000:
-        return machine.spu.getInt16(reg);
+        return machine.spu.getInt16(reg) >> 0;
     }
 
     switch (addr & 0x3fff) {
@@ -135,7 +135,7 @@ mdlr('enge:psx:mmu', ({ include }) => {
           psx.clock += 24;
           return map16[addr >>> 1];
         }
-        break;
+        return 0;
     }
   }
 
