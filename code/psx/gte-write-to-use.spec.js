@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:gte-write-to-use', ({ include, test }) => {
 
-  const { describe, it, xit, expect, before } = test;
+  const { describe, it, expect, before } = test;
 
   /**
    * @typedef {object} GteOutputs - the GTE outputs a cell compares (gte-latency-common.h)
@@ -62,7 +62,6 @@ mdlr('[test]enge:psx:gte-write-to-use', ({ include, test }) => {
   const u32 = v => v >>> 0;
   /** @param {number} v - a register value */
   const s32 = v => v | 0;
-  const GWU_NMAX = 4, GWU_AMAX = 4;
 
   // common/hardware/cop2.h: command encoding
   const COP2_OP = (fake, sf, mx, v, cv, lm, fn) =>
@@ -258,11 +257,8 @@ mdlr('[test]enge:psx:gte-write-to-use', ({ include, test }) => {
     // Compile-time GTE op encodings. The COP2_X(sf, lm) macros expand to
     // integer constants, which is what the inline asm "i" constraint needs.
     const OP_NCCT_SF1_LM1 = COP2_NCCT(1, 1);
-    const OP_NCCS_SF1_LM1 = COP2_NCCS(1, 1);
     const OP_NCDT_SF1_LM1 = COP2_NCDT(1, 1);
-    const OP_NCDS_SF1_LM1 = COP2_NCDS(1, 1);
     const OP_NCT_SF1_LM1 = COP2_NCT(1, 1);
-    const OP_NCS_SF1_LM1 = COP2_NCS(1, 1);
 
     // Canary values: chosen to be wildly different from baseline and to
     // produce clearly different outputs.

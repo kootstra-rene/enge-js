@@ -638,8 +638,6 @@ mdlr('enge:webgl', ({ include }) => {
     }
     storeImage(img) {
       this.seenRender = true;
-      var gl = this.gl;
-
       var o = 0;
       var data = img.buffer;
       var vram = this.vram;
@@ -1168,8 +1166,6 @@ mdlr('enge:webgl', ({ include }) => {
     }
     fillRectangle(data) {
       this.seenRender = true;
-
-      var gl = this.gl;
 
       var x = (data[1] << 16) >> 16;
       var y = (data[1] >> 16);

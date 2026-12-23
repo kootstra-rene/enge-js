@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:gte-latency', ({ include, test }) => {
 
-  const { describe, it, xit, expect, before } = test;
+  const { describe, it, expect, before } = test;
 
   // Ported from the nugget GTE input-register latency tests
   // (https://github.com/pcsx-redux/nugget, tests/gte-latency*, MIT). On the
@@ -119,11 +119,8 @@ mdlr('[test]enge:psx:gte-latency', ({ include, test }) => {
     };
 
     const OP_NCCT_SF1_LM1 = COP2_NCCT(1, 1);
-    const OP_NCCS_SF1_LM1 = COP2_NCCS(1, 1);
     const OP_NCDT_SF1_LM1 = COP2_NCDT(1, 1);
-    const OP_NCDS_SF1_LM1 = COP2_NCDS(1, 1);
     const OP_NCT_SF1_LM1 = COP2_NCT(1, 1);
-    const OP_NCS_SF1_LM1 = COP2_NCS(1, 1);
     const CANARY_VXY = 0x40004000; // VX=0x4000, VY=0x4000
     const CANARY_VZ = 0x00000100;
     const CANARY_RGBC = 0x00404040; // R=G=B=0x40 (half intensity)

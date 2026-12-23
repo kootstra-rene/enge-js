@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:spu-voices', ({ include, test }) => {
 
-  const { describe, it, xit, expect } = test;
+  const { describe, it, expect } = test;
 
   // Ported from the nugget SPU voice tests (https://github.com/pcsx-redux/
   // nugget, tests/spu-endx, spu-endmute, spu-endredirect, spu-irqrefire,
