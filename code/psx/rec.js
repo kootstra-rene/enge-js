@@ -859,7 +859,7 @@ mdlr('enge:psx:rec', ({ include }) => {
   // recompile.
   //
   // To find the blocks that contain a word, RAM is split into lines of
-  // CODE_LINE_SIZE bytes; every block is listed in each line it spans
+  // 1 << CODE_LINE_SHIFT bytes; every block is listed in each line it spans
   // (including blocks entered in the middle of other blocks). Invalidation
   // resets only the blocks whose [start, end) range contains the written
   // word, then clears codeWords for words no remaining block covers.
@@ -869,7 +869,6 @@ mdlr('enge:psx:rec', ({ include }) => {
   // ---------------------------------------------------------------------------
   const RAM_SIZE = 0x00200000;
   const CODE_LINE_SHIFT = 8;
-  const CODE_LINE_SIZE = 1 << CODE_LINE_SHIFT;
   /** @type {CacheEntry[][]} */
   const lineBlocks = new Array(RAM_SIZE >>> CODE_LINE_SHIFT);
   for (let i = 0; i < lineBlocks.length; ++i) { lineBlocks[i] = []; }

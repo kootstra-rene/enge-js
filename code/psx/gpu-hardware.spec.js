@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:gpu-hardware', ({ include, test }) => {
 
-  const { describe, it, xit, expect, before, beforeEach, after } = test;
+  const { describe, it, expect, before, after } = test;
 
   // Ported from the nugget GPU tests that check the GPU's command handling
   // and DMA rather than rendered pixels (https://github.com/pcsx-redux/nugget,

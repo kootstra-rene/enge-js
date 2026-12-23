@@ -7,6 +7,8 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
   // was verified on SCPH-5501 silicon. The tests drive the GTE registers as
   // the original does with MTC2/CTC2/MFC2/CFC2 and COP2 commands. They share
   // one GTE and run in the original order, as they do on the console.
+  // The original reads some values without checking them. Those are checked
+  // here too, against what follows from the input: not verified on silicon.
 
   let gte;
   before(async () => { ({ gte } = include('enge:psx:gte')); });
@@ -16,21 +18,15 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
   const u32 = v => v >>> 0;
   /** @param {number} v - a register value */
   const s32 = v => v | 0;
-  /** @param {number} v - a register value */
-  const u16 = v => v & 0xffff;
   const s16 = v => (v << 16) >> 16;
   const u8 = v => v & 0xff;
-  /** @param {number} v - a register value */
-  const s8 = v => (v << 24) >> 24;
 
   // common/hardware/cop2.h: command encoding
   const COP2_OP = (fake, sf, mx, v, cv, lm, fn) =>
     ((fake << 20) | (sf << 19) | (mx << 17) | (v << 15) | (cv << 13) | (lm << 10) | fn) >>> 0;
-  const COP2_SF0 = 0, COP2_SF1 = 1;
   const COP2_MX_RT = 0, COP2_MX_LL = 1, COP2_MX_LC = 2, COP2_MX_BAD = 3;
   const COP2_V_V0 = 0, COP2_V_V1 = 1, COP2_V_V2 = 2, COP2_V_IR = 3;
   const COP2_CV_TR = 0, COP2_CV_BK = 1, COP2_CV_FC = 2, COP2_CV_NONE = 3;
-  const COP2_LM_SIGNED = 0, COP2_LM_UNSIGNED = 1;
   const COP2_FN_RTPS = 0x01, COP2_FN_NCLIP = 0x06, COP2_FN_OP = 0x0c, COP2_FN_DPCS = 0x10;
   const COP2_FN_INTPL = 0x11, COP2_FN_MVMVA = 0x12, COP2_FN_NCDS = 0x13, COP2_FN_CDP = 0x14;
   const COP2_FN_NCDT = 0x16, COP2_FN_NCCS = 0x1b, COP2_FN_CC = 0x1c, COP2_FN_NCS = 0x1e;
@@ -628,6 +624,10 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
         let flag = u32(gte_read_flag());
         // Negative result should saturate OTZ to 0
         expect(otz).to.eql(0);
+        // (100 + 200 + 300) * -0x1000
+        expect(mac0).to.eql(-2457600);
+        // OTZ saturated (18), and the error summary (31)
+        expect(flag).to.eql(0x80040000);
       });
 
   });
@@ -1074,6 +1074,10 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
         let sx1 = s16((sxy1 & 0xffff));
         let sy1 = s16((sxy1 >>> 16));
         expect(s32(sy1)).to.eql(120); // Y unchanged
+        expect(sx1).to.eql(179); // 160 + 19.99, rounded down
+        // V2 at (0,100,1000) -> SY as V1's SX
+        expect(s16((sxy2 & 0xffff))).to.eql(160);
+        expect(s16((sxy2 >>> 16))).to.eql(139);
       });
 
       it('rtpt_flag_accumulates', async () => {
@@ -1791,6 +1795,9 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
         // SZ3=0, H=200 -> H >= SZ3*2 -> division overflow (FLAG.17)
         let f17 = u32((flag >>> 17) & 1);
         expect(f17).to.eql(1);
+        expect(sz3).to.eql(0);
+        // The quotient saturates to 0x1FFFF: SX = 100 * 0x1FFFF >> 16, SY = 0
+        expect(sxy2).to.eql(199);
       });
 
       it('edge_div_h_zero', async () => {
@@ -2097,6 +2104,8 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
         let flag = u32(gte_read_flag());
         // (-32768)^2 = 1073741824 = 0x40000000 (fits in 32-bit signed)
         expect(mac1).to.eql(1073741824);
+        // IR1 saturated (24), and the error summary (31)
+        expect(flag).to.eql(0x81000000);
       });
 
       it('edge_gpl_negative_base', async () => {
@@ -2163,6 +2172,7 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
         const ir0 = u32(gte.get(8));
         let flag = u32(gte_read_flag());
         // IR0 should be exactly 0x1000
+        expect(ir0).to.eql(0x1000);
         let f12 = u32((flag >>> 12) & 1);
         expect(f12).to.eql(0); // no saturation
       });
@@ -2181,6 +2191,7 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
         let flag = u32(gte_read_flag());
         // 0x5555*3 = 0xFFFF, * 0x1000 = 0xFFFF000, >> 12 = 0xFFFF
         expect(otz).to.eql(0xffff);
+        expect(flag).to.eql(0); // no saturation
       });
 
       it('edge_depthcue_fc_less_than_input', async () => {
@@ -2341,6 +2352,7 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
         // quotient = H*0x20000/SZ3 = 0x20000. Saturated to 0x1FFFF.
         // SX = IR1 * quotient >> 16 = 0x1000 * 0x1FFFF >> 16 = 0x1FFF
         // Then saturated to 0x3FF
+        expect(sx).to.eql(0x3ff);
         let f17 = u32((flag >>> 17) & 1);
         expect(f17).to.eql(0); // no division overflow
       });
@@ -2381,6 +2393,7 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
         // This should NOT set FLAG.17 (division overflow)
         let f17 = u32((flag >>> 17) & 1);
         expect(f17).to.eql(0);
+        expect(sx).to.eql(1); // 1 * quotient (just under 2) >> 16
       });
 
       it('prec_div_large_h', async () => {
@@ -2419,6 +2432,8 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
         // H/SZ3 = 1/1 -> quotient saturates to 0x1FFFF
         // SX = IR1 * 0x1FFFF >> 16 = 1 * 0x1FFFF >> 16 = 1
         expect(s32(sx)).to.eql(1);
+        expect(ir1).to.eql(1);
+        expect(flag).to.eql(0);
       });
 
       it('prec_rtps_sf0_ir3_flag_anomaly', async () => {
@@ -2480,6 +2495,7 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
         let flag = u32(gte_read_flag());
         let f22 = u32((flag >>> 22) & 1);
         // MAC3 = 0x10000 -> IR3 saturated to 0x7FFF
+        expect(mac3).to.eql(0x10000);
         expect(ir3).to.eql(0x7fff);
         // MAC3 >> 12 = 0x10000 >> 12 = 16 -> in range -> FLAG.22 NOT set
         expect(f22).to.eql(0);
@@ -2510,6 +2526,8 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
         let flag = u32(gte_read_flag());
         let f22 = u32((flag >>> 22) & 1);
         // MAC3>>12 = 0x8000 -> exceeds 0x7FFF -> FLAG.22 SHOULD be set
+        expect(mac3).to.eql(0x8000000);
+        expect(ir3).to.eql(0x7fff);
         expect(f22).to.eql(1);
       });
 

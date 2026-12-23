@@ -181,7 +181,7 @@ mdlr('[test]enge:psx:cpu-mips', ({ include, test }) => {
   let m, fn;
 
   const load = (source) => {
-    const { labels, end } = m.asm(CODE, source);
+    const { labels } = m.asm(CODE, source);
     return labels;
   };
 

@@ -1,6 +1,6 @@
 mdlr('[test]enge:psx:icache', ({ include, test }) => {
 
-  const { describe, it, xit, expect, before } = test;
+  const { it, xit, expect, before } = test;
 
   // Ported from the nugget instruction cache tests (https://github.com/
   // pcsx-redux/nugget, tests/icache, MIT), verified on real hardware. The
