@@ -17,6 +17,14 @@ mdlr('[decl]enge:psx', () => {
    */
 
   /**
+   * @typedef {object} SchedulerState - the clock and its events in a save state: an event without its callback
+   * @property {number} clock
+   * @property {number} eventClock
+   * @property {number} lastId
+   * @property {Array<{ id: number, active: boolean, clock: number, start: number }>} [events]
+   */
+
+  /**
    * @typedef {object} Scheduler - the machine's clock and its events (`psx` of `enge:psx:core`)
    * @property {number} clock - cycles so far
    * @property {number} eventClock - when the next event is due
@@ -26,8 +34,8 @@ mdlr('[decl]enge:psx', () => {
    * @property {(event: PsxEvent) => PsxEvent | undefined} unsetEvent - not any more
    * @property {(event: PsxEvent) => number} eventCycles - how long ago it was set
    * @property {(entry: CacheEntry) => CacheEntry} handleEvents - runs what is due, and gives the block to go on with
-   * @property {() => object} getState - for a save state
-   * @property {(state: object) => void} setState
+   * @property {() => SchedulerState} getState - for a save state
+   * @property {(state?: SchedulerState) => void} setState - none leaves the clock as it is
    */
 
   /**

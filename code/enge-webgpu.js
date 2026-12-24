@@ -528,6 +528,14 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
       }
       return buffer;
     }
+    /**
+     * Reads VRAM into the buffer, in rows of w pixels.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {Uint16Array} buffer
+     */
     loadImage(x, y, w, h, buffer) {
       for (let j = 0; j < h; j++) {
         for (let i = 0; i < w; i++) {
@@ -610,6 +618,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
         buffer: new Uint16Array(w * h).fill(value),
       });
     }
+    /** @param {PacketWords} data - colour, xy and size */
     fillRectangle(data) {
       let x = data[1] & 0x3f0,
         y = (data[1] >>> 16) & 511,
@@ -734,6 +743,13 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
 
       return this.vertexBuffer;
     }
+    /**
+     * @param {PacketWords} data
+     * @param {number} c1 - which word of the packet the first colour is
+     * @param {number} xy1 - which word its vertex is
+     * @param {number} c2
+     * @param {number} xy2
+     */
     drawLine(data, c1, xy1, c2, xy2) {
       this.seenRender = true;
 
@@ -783,6 +799,22 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
         buffer.addVertex(x2 + 1, y2 + 1, data[c2]);
       }
     }
+    /**
+     * Textured when tx is given.
+     * @param {PacketWords} data
+     * @param {number} c1 - which word of the packet the first colour is
+     * @param {number} xy1 - which word its vertex is
+     * @param {number} c2
+     * @param {number} xy2
+     * @param {number} c3
+     * @param {number} xy3
+     * @param {number} [tx] - the texture page
+     * @param {number} [ty]
+     * @param {number} [uv1] - which word the first texture coordinate is
+     * @param {number} [uv2]
+     * @param {number} [uv3]
+     * @param {number} [cl] - the CLUT
+     */
     drawTriangle(data, c1, xy1, c2, xy2, c3, xy3, tx, ty, uv1, uv2, uv3, cl) {
       this.seenRender = true;
       if ((data[0] & 0x82000000) === 0x80000000 >> 0) { return; } //WebGL2 improvement fix;
@@ -904,6 +936,13 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
         );
       }
     }
+    /**
+     * Textured when tx is given.
+     * @param {PacketWords} data - command, xy and size
+     * @param {number} [tx] - the texture page
+     * @param {number} [ty]
+     * @param {number} [cl] - the CLUT
+     */
     drawRectangle(data, tx, ty, cl) {
       this.seenRender = true;
 

@@ -1,4 +1,6 @@
-mdlr('enge:psx:test-hw', () => {
+mdlr('enge:psx:test-hw', ({ include }) => {
+
+  include('[decl]enge:psx:test-hw');
 
   /**
    * @typedef {object} Bus - what the registers use of a test machine (enge:psx:test-machine)
@@ -20,7 +22,10 @@ mdlr('enge:psx:test-hw', () => {
   // RAM (writes land there directly, without bus timing), and
   // hw.addressOf(array) gives its address back, for DMA.
 
-  /** @param {Bus} m - the test machine */
+  /**
+   * @param {Bus} m - the test machine
+   * @returns {TestHardware}
+   */
   const hardware = (m) => {
     const reg = (obj, name, addr, bits, signed = false) => {
       const read = bits === 8 ? m.read8 : bits === 16 ? m.read16 : m.read32;

@@ -69,6 +69,10 @@ mdlr('enge:psx:test-gpu', () => {
     const w32 = (addr, value) => m.write32(addr, value >> 0);
 
     // while (cond()) {} with a cycle budget; true when the condition cleared
+    /**
+     * @param {() => boolean} cond
+     * @param {number} [cycles] - the budget
+     */
     const pollWhile = (cond, cycles = POLL_CYCLES) => m.idleUntil(() => !cond(), cycles, 16) >= 0;
 
     const g = {

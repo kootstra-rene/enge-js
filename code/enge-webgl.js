@@ -347,7 +347,9 @@ mdlr('enge:webgl', ({ include }) => {
   };
 
   class WebGLRenderer {
+    /** @param {HTMLCanvasElement} canvas - the canvas the display is drawn on */
     constructor(canvas) {
+      /** @type {WebGLRenderingContext} */
       this.gl = null;
       this.programDisplay = null;
       this.vertexBuffer = new Uint32Array(1024 * 1024 >> 2); // 1 MiB, about 43k vertices
@@ -566,6 +568,14 @@ mdlr('enge:webgl', ({ include }) => {
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
+    /**
+     * Reads VRAM as it was uploaded into the buffer, in rows of w pixels.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {Uint16Array} buffer
+     */
     loadImage(x, y, w, h, buffer) {
       let o = 0;
       for (let j = 0; j < h; ++j) {
@@ -587,6 +597,14 @@ mdlr('enge:webgl', ({ include }) => {
       this.storeImageInTexture({ x: 0, y: 0, w: 1024, h: 512, pixelCount: 1024 * 512, buffer: this.vram });
     }
 
+    /**
+     * Reads VRAM as it was drawn into the buffer, in rows of w pixels.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {Uint16Array} buffer
+     */
     readRenderedImage(x, y, w, h, buffer) {
       const gl = this.gl;
       // Drawn pixels live in tex16draw; the CPU VRAM mirror only contains uploads.
@@ -636,6 +654,7 @@ mdlr('enge:webgl', ({ include }) => {
       this.readRenderedImage(sx, sy, w, h, img.buffer);
       this.storeImage(img);
     }
+    /** @param {VramImage} img - written to VRAM */
     storeImage(img) {
       this.seenRender = true;
       var o = 0;
@@ -925,6 +944,13 @@ mdlr('enge:webgl', ({ include }) => {
 
       return this.vertexBuffer;
     }
+    /**
+     * @param {PacketWords} data
+     * @param {number} c1 - which word of the packet the first colour is
+     * @param {number} xy1 - which word its vertex is
+     * @param {number} c2
+     * @param {number} xy2
+     */
     drawLine(data, c1, xy1, c2, xy2) {
       this.seenRender = true;
 
@@ -975,6 +1001,22 @@ mdlr('enge:webgl', ({ include }) => {
         buffer.addVertex(x2 + 1, y2 + 1, data[c2]);
       }
     }
+    /**
+     * Textured when tx is given.
+     * @param {PacketWords} data
+     * @param {number} c1 - which word of the packet the first colour is
+     * @param {number} xy1 - which word its vertex is
+     * @param {number} c2
+     * @param {number} xy2
+     * @param {number} c3
+     * @param {number} xy3
+     * @param {number} [tx] - the texture page
+     * @param {number} [ty]
+     * @param {number} [uv1] - which word the first texture coordinate is
+     * @param {number} [uv2]
+     * @param {number} [uv3]
+     * @param {number} [cl] - the CLUT
+     */
     drawTriangle(data, c1, xy1, c2, xy2, c3, xy3, tx, ty, uv1, uv2, uv3, cl) {
       this.seenRender = true;
       if ((data[0] & 0x82000000) === 0x80000000 >> 0) { return; } //WebGL2 improvement fix;
@@ -1044,6 +1086,13 @@ mdlr('enge:webgl', ({ include }) => {
         buffer.addVertexUV(x3, y3, data[c3] & 0xfefefe, tm | 16, u3, v3, cx, cy);
       }
     }
+    /**
+     * Textured when tx is given.
+     * @param {PacketWords} data - command, xy and size
+     * @param {number} [tx] - the texture page
+     * @param {number} [ty]
+     * @param {number} [cl] - the CLUT
+     */
     drawRectangle(data, tx, ty, cl) {
       this.seenRender = true;
 
@@ -1164,6 +1213,7 @@ mdlr('enge:webgl', ({ include }) => {
       // if (gl.getError() !== gl.NO_ERROR) debugger;
       gl.bindTexture(gl.TEXTURE_2D, null);
     }
+    /** @param {PacketWords} data - colour, xy and size */
     fillRectangle(data) {
       this.seenRender = true;
 

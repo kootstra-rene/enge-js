@@ -61,6 +61,20 @@ export type VramImage = {
   w: number;
   h: number;
   buffer: Uint16Array;
+  /** how many pixels of the buffer are the image's; the GPU's own image says it */
+  pixelCount?: number;
+};
+
+export type CdTrack = {
+  id: number;
+  begin: number;
+  end: number;
+  data?: boolean;
+  audio?: boolean;
+  /** of a CUE sheet: which file it is in */
+  fileIndex?: number;
+  /** and the sector of that file it starts at */
+  fileBegin?: number;
 };
 
 export type PacketWords = Int32Array | number[];
@@ -164,6 +178,10 @@ export type Pgxp = {
   fracAt: (addr: number, value: number) => number;
   noteVertex: (addr: number, value: number, frac: number) => void;
   noteDirect: (count: number) => void;
+  /** stores a GTE register with its fraction */
+  swc2: (rt: number, addr: number) => void;
+  /** logs what the GPU found of the vertices it read since the last one: the line, empty when there was nothing to count */
+  report: () => string;
 };
 
 export type Dma = {

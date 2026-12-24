@@ -211,6 +211,7 @@ mdlr('enge:psx:cdr', ({ include }) => {
   const pcm = new Float32Array(8064 * 44100 / 18900);
   const xa = new Float32Array(8064);
 
+  /** @type {CdTrack[]} */
   const tracks = [];
 
   const sl = [0.0, 0.0];
@@ -1306,6 +1307,7 @@ mdlr('enge:psx:cdr', ({ include }) => {
         };
       },
 
+      /** @param {number[]} buf - gets the next sample of the disc's sound: left and right */
       nextpcm: (buf) => {
         if (ncmdread === 0x03) {
           if (currTrack.audio) {
@@ -1384,6 +1386,7 @@ mdlr('enge:psx:cdr', ({ include }) => {
         return transferWords;
       },
 
+      /** @param {CdTrack[]} new_tracks - the disc's tracks, the whole disc first */
       setTOC: (new_tracks) => {
         tracks.splice(0, tracks.length, ...new_tracks);
       },
@@ -1509,6 +1512,7 @@ mdlr('enge:psx:cdr', ({ include }) => {
         sectorData8 = new Int8Array(data.buffer);
       },
 
+      /** @param {ArrayBuffer[]} dataBuffers - the disc's files, each of whole 2352-byte sectors */
       setCdImages: (dataBuffers) => {
         resetForNewImage();
         remoteImage = undefined;
@@ -1530,6 +1534,7 @@ mdlr('enge:psx:cdr', ({ include }) => {
         return machine.cdr.setCdImageURLs([url]);
       },
 
+      /** @param {string[]} urls - the disc's files on a server that answers byte ranges */
       setCdImageURLs: async (urls) => {
         // Discover the size with a one-byte range request. A full download is
         // deliberately rejected because it defeats the bounded-memory path.

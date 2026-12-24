@@ -1,6 +1,7 @@
 mdlr('[test]enge:psx:rtc', ({ include, test }) => {
 
   const { describe, it, expect, beforeEach } = test;
+  include('[decl]enge:psx');
   const { schedulerOf } = include('enge:psx:test-parts');
 
   // Expected behaviour comes from ps1-tests timers/psx.log, captured on real
@@ -31,8 +32,17 @@ mdlr('[test]enge:psx:rtc', ({ include, test }) => {
         events.push(event);
         return event;
       },
+      /**
+       * @param {PsxEvent} e
+       * @param {number} clocks
+       */
       updateEvent: (e, clocks) => { e.start = e.clock; e.clock += clocks; e.active = true; return e; },
+      /**
+       * @param {PsxEvent} e
+       * @param {number} clocks
+       */
       setEvent: (e, clocks) => { e.start = psx.clock; e.clock = psx.clock + clocks; e.active = true; return e; },
+      /** @param {PsxEvent} e */
       unsetEvent: e => { e.active = false; return e; },
       eventCycles: e => psx.clock - e.start,
       advance: cycles => {

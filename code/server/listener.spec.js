@@ -21,7 +21,10 @@ mdlr('[test]enge:server:listener', ({ include, test }) => {
     let servers;
     const lines = [];
 
-    /** Asks the plain port, or the one with TLS. */
+    /**
+     * Asks the plain port, or the one with TLS.
+     * @returns {Promise<{ status: number, headers: Object<string, string | string[] | undefined>, body: string }>}
+     */
     const ask = (url, { method = 'GET', headers = {}, body, secure = false } = {}) => new Promise((resolve, reject) => {
       const { port } = servers[secure ? 1 : 0].address();
       const request = (secure ? https : http).request({ host: '127.0.0.1', port, path: url, method, headers, rejectUnauthorized: false, agent: false }, (response) => {

@@ -619,7 +619,7 @@ mdlr('enge:psx:index', ({ include }) => {
   /**
    * The tracks of a disc image, from what its sectors look like: an attempt to not need a .cue file.
    * @param {DataView} view - the image
-   * @returns {object[]}
+   * @returns {CdTrack[]}
    */
   const tracksOf = (view) => {
     let lastLoc = (view.byteLength / 4) / (2352 / 4);
@@ -759,6 +759,7 @@ mdlr('enge:psx:index', ({ include }) => {
 
     const fileList = evt.dataTransfer ? evt.dataTransfer.files : evt.target.files;
 
+    /** @type {File[]} */
     const selectedFiles = [...fileList];
     const biosFile = selectedFiles.find(file => file.size === 0x80000);
     if (biosFile) {

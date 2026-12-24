@@ -13,6 +13,13 @@ export type PsxEvent = {
   cb: (self: PsxEvent, clock: number) => void;
 };
 
+export type SchedulerState = {
+  clock: number;
+  eventClock: number;
+  lastId: number;
+  events?: { id: number, active: boolean, clock: number, start: number }[];
+};
+
 export type Scheduler = {
   /** cycles so far */
   clock: number;
@@ -31,8 +38,9 @@ export type Scheduler = {
   /** runs what is due, and gives the block to go on with */
   handleEvents: (entry: CacheEntry) => CacheEntry;
   /** for a save state */
-  getState: () => object;
-  setState: (state: object) => void;
+  getState: () => SchedulerState;
+  /** none leaves the clock as it is */
+  setState: (state?: SchedulerState) => void;
 };
 
 /** One block of code, by the address it starts at (`getCacheEntry` of `enge:psx:rec`). */

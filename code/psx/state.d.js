@@ -49,6 +49,18 @@ mdlr('[decl]enge:psx:state', ({ include }) => {
    * @property {number} w
    * @property {number} h
    * @property {Uint16Array} buffer
+   * @property {number} [pixelCount] - how many pixels of the buffer are the image's; the GPU's own image says it
+   */
+
+  /**
+   * @typedef {object} CdTrack - a track of the disc, in sectors from the start of the image; track 0 is the whole disc
+   * @property {number} id
+   * @property {number} begin
+   * @property {number} end
+   * @property {boolean} [data]
+   * @property {boolean} [audio]
+   * @property {number} [fileIndex] - of a CUE sheet: which file it is in
+   * @property {number} [fileBegin] - and the sector of that file it starts at
    */
 
   /** @typedef {Int32Array | number[]} PacketWords - the words of a GP0 packet: the GPU's command buffer, or [command, xy, size] of a rectangle */
@@ -131,6 +143,8 @@ mdlr('[decl]enge:psx:state', ({ include }) => {
    * @property {(addr: number, value: number) => number} fracAt - the fraction of the word in RAM
    * @property {(addr: number, value: number, frac: number) => void} noteVertex
    * @property {(count: number) => void} noteDirect
+   * @property {(rt: number, addr: number) => void} swc2 - stores a GTE register with its fraction
+   * @property {() => string} report - logs what the GPU found of the vertices it read since the last one: the line, empty when there was nothing to count
    */
 
   /**

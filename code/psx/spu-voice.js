@@ -311,8 +311,13 @@ mdlr('enge:psx:spu-voice', ({ include }) => {
       return voice;
     },
 
-    // One sample. Returns whether the voice sounds (audio holds its left
-    // and right output, -1..1).
+    /**
+     * One sample. Returns whether the voice sounds (audio holds its left
+     * and right output, -1..1).
+     * @param {Uint8Array} ram - the SPU's sound RAM
+     * @param {number[]} audio - gets the sample: left and right
+     * @param {number} [previousVoiceOutput] - the voice before's enveloped sample, for pitch modulation
+     */
     advance(ram, audio, previousVoiceOutput = 0) {
       voice.lastVolume = 0;
 

@@ -5,7 +5,9 @@ mdlr('enge:psx:core', ({ include }) => {
 
   let lastId = 0;
 
+  /** @type {PsxEvent[]} those waiting to run */
   const events = [];
+  /** @type {PsxEvent[]} those that are unset */
   const inactiveEvents = [];
 
   const psx = {
@@ -29,6 +31,10 @@ mdlr('enge:psx:core', ({ include }) => {
     return event;
   }
 
+  /**
+   * @param {PsxEvent} event
+   * @param {number} clocks
+   */
   psx.updateEvent = (event, clocks) => {
     event.start = event.clock;
     event.clock += +clocks;
@@ -40,6 +46,7 @@ mdlr('enge:psx:core', ({ include }) => {
     return event;
   }
 
+  /** @param {PsxEvent} event */
   psx.unsetEvent = (event) => {
     if (!event.active) { return; }
 
@@ -53,10 +60,15 @@ mdlr('enge:psx:core', ({ include }) => {
     return event;
   }
 
+  /** @param {PsxEvent} event */
   psx.eventCycles = (event) => {
     return +psx.clock - event.start;
   }
 
+  /**
+   * @param {PsxEvent} event
+   * @param {number} clocks
+   */
   psx.setEvent = (event, clocks) => {
     if (!event.active) {
       const index = inactiveEvents.findIndex(a => a.id === event.id);
@@ -110,6 +122,7 @@ mdlr('enge:psx:core', ({ include }) => {
     }))
   });
 
+  /** @param {SchedulerState} [state] - none leaves the clock as it is */
   psx.setState = state => {
     if (!state) { return; }
     psx.clock = state.clock;

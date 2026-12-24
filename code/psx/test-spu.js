@@ -6,6 +6,7 @@ mdlr('enge:psx:test-spu', ({ include }) => {
   // polling loops wait in emulated time.
 
   const { goldens } = include('enge:psx:spu-golden-data');
+  include('[decl]enge:psx:test-hw');
 
   const SPU_UPLOAD_ADDR = 0x1080;
   const SPU_ONSET_SKIP = 15;
@@ -68,18 +69,13 @@ mdlr('enge:psx:test-spu', ({ include }) => {
    */
 
   /**
-   * A typed array over emulated RAM (enge:psx:test-hw), which knows its address there.
-   * @typedef {(Uint8Array|Int16Array) & { address: number }} RamBuffer
-   */
-
-  /**
    * The hardware registers of a test machine under their nugget names (enge:psx:test-hw),
    * with what the helpers use of them.
    * @typedef {{
    *   DPCR: number,
-   *   DMA_CTRL: Array<{ MADR: number, BCR: number, CHCR: number }>,
+   *   DMA_CTRL: DmaChannelRegisters[],
    *   DMA_SPU: number,
-   *   SPU_VOICES: Array<{ sampleRate: number, sampleStartAddr: number, sampleRepeatAddr: number, adsrLo: number, adsrHi: number, ... }>,
+   *   SPU_VOICES: SpuVoiceRegisters[],
    *   SPU_DELAY: number,
    *   SPU_CTRL: number,
    *   SPU_STATUS: number,
@@ -99,9 +95,9 @@ mdlr('enge:psx:test-spu', ({ include }) => {
    *   SPU_NOISE_EN_HIGH: number,
    *   SPU_REVERB_EN_LOW: number,
    *   SPU_REVERB_EN_HIGH: number,
-   *   alloc(Type: Uint8ArrayConstructor|Int16ArrayConstructor, length: number): RamBuffer,
-   *   addressOf(array: RamBuffer): number, ...
-   * }} TestHardware
+   *   alloc: (Type: Uint8ArrayConstructor|Int16ArrayConstructor, length: number) => RamBuffer,
+   *   addressOf: (array: RamBuffer) => number, ...
+   * }} SpuHardware
    */
 
   // a golden capture: { magic, length, warmup, period, samples (Int16Array) }
@@ -119,7 +115,7 @@ mdlr('enge:psx:test-spu', ({ include }) => {
 
   /**
    * @param {TestMachine} m - The machine the helpers run on
-   * @param {TestHardware} hw - Its registers
+   * @param {SpuHardware} hw - Its registers
    */
   const spuHelpers = (m, hw) => {
     // spu_busy_wait: 3 cycles per loop, on the CPU
@@ -157,6 +153,10 @@ mdlr('enge:psx:test-spu', ({ include }) => {
       // for (volatile int i = 0; i < n; i++);
       volatile_loop: n => m.call(busy.volatile_loop, n),
       // a polling loop of at most `polls` reads; one read is a few cycles
+      /**
+       * @param {number} polls
+       * @param {() => boolean} done
+       */
       poll: (polls, done) => { for (let i = 0; i < polls; ++i) { if (done()) { return true; } m.idle(4); } return done(); },
       // an unbounded polling loop, bounded here by `cycles`
       wait: (done, cycles = 33868800) => m.idleUntil(done, cycles, 8) >= 0,
@@ -251,6 +251,10 @@ mdlr('enge:psx:test-spu', ({ include }) => {
       // A voice 1 capture synchronised on SPUSTAT bit 11: key off and drain,
       // wait for the capture to start, key on, wait for it to complete, read
       // the capture ring by DMA.
+      /**
+       * @param {number[] | Uint8Array} sample64 - 64 bytes of ADPCM
+       * @param {number} pitch
+       */
       run_voice1_with_sample(sample64, pitch) {
         s.spu_reset_quiet();
         for (let i = 0; i < 64; ++i) { s.s_upload[i] = sample64[i]; }

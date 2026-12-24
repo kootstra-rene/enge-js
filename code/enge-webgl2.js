@@ -463,6 +463,14 @@ mdlr('enge:webgl2', ({ include }) => {
       }
     }
 
+    /**
+     * Reads VRAM into the buffer, in rows of w pixels.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {Uint16Array} buffer
+     */
     loadImage(x, y, w, h, buffer) {
       flushVertexBuffer();
 
@@ -864,6 +872,7 @@ mdlr('enge:webgl2', ({ include }) => {
       buffer.addVertex(x + w, y + h, tr, tb, c, cl);
     }
 
+    /** @param {PacketWords} data - colour, xy and size */
     fillRectangle(data) {
       flushVertexBuffer();
       invalidateMaskDepth();

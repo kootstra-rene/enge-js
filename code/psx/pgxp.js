@@ -133,6 +133,14 @@ mdlr('enge:psx:pgxp', ({ include }) => {
   const lastKind = debug ? new Uint8Array(SHADOW_WORDS) : null;
   const lastPc = debug ? new Uint32Array(SHADOW_WORDS) : null;
   const lastVal = debug ? new Int32Array(SHADOW_WORDS) : null;
+  /**
+   * @typedef {object} CoverageStats - what the GPU found of the polygon vertices it read, since the last report
+   * @property {number} vertices
+   * @property {number} precise - those with a fraction
+   * @property {number} direct - those of polygons the CPU wrote to GP0 itself
+   * @property {Map<string, { count: number, pcs: Map<number, number> }>} misses - by reason: how many, and how many by the store's address
+   */
+  /** @type {CoverageStats | null} */
   let stats = null;
   const resetStats = () => { stats = { vertices: 0, precise: 0, direct: 0, misses: new Map() }; };
   resetStats();

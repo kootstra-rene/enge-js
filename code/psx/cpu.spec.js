@@ -74,7 +74,7 @@ mdlr('[test]enge:psx:cpu', ({ include, test }) => {
       cpu.sr = 0x401;
       cpu.istat = 0x01;
       cpu.imask = 0x01;
-      expect(cpuInterrupt({ pc: 0x1000 })).to.eql(vector);
+      expect(cpuInterrupt({ pc: 0x1000, code: null })).to.eql(vector);
       expect(cpu.getCtrl(13) & 0x7c).to.eql(0x00); // excode 0 = interrupt
       cpu.istat = 0;
       expect((cpu.getCtrl(13) >> 10) & 1).to.eql(0);
@@ -84,7 +84,7 @@ mdlr('[test]enge:psx:cpu', ({ include, test }) => {
       cpu.sr = 0x401;
       cpu.istat = 0x01;
       cpu.imask = 0x01;
-      cpuInterrupt({ pc: 0x1000 });
+      cpuInterrupt({ pc: 0x1000, code: null });
       cpu.istat = 0;
       cpuException(8 << 2, 0x2000);
       expect(cpu.getCtrl(13) >>> 0).to.eql(8 << 2);
@@ -141,7 +141,7 @@ mdlr('[test]enge:psx:cpu', ({ include, test }) => {
     it('should be taken with excode 0 and keep IP0/IP1 in CAUSE', async () => {
       cpu.sr = 0x101;
       cpu.setCtrl(13, 0x100);
-      expect(cpuInterrupt({ pc: 0x1000 })).to.eql(vector);
+      expect(cpuInterrupt({ pc: 0x1000, code: null })).to.eql(vector);
       expect(cpu.getCtrl(13) & 0x37c).to.eql(0x100);
       expect(cpu.epc).to.eql(0x1000);
     });
@@ -169,7 +169,7 @@ mdlr('[test]enge:psx:cpu', ({ include, test }) => {
 
     it('should execute the GTE command before taking the interrupt', async () => {
       map[0x1000 >>> 2] = RTPS;
-      expect(cpuInterrupt({ pc: 0x1000 })).to.eql(vector);
+      expect(cpuInterrupt({ pc: 0x1000, code: null })).to.eql(vector);
       expect(gteCommands).to.eql([RTPS & 0x1ffffff]);
       expect(cpu.epc).to.eql(0x1000); // the BIOS handler skips it on return
       expect(psx.clock).to.eql(8);
@@ -177,20 +177,20 @@ mdlr('[test]enge:psx:cpu', ({ include, test }) => {
 
     it('should recognise both COP2 command opcodes (0x4a and 0x4b)', async () => {
       map[0x1000 >>> 2] = NCLIP;
-      cpuInterrupt({ pc: 0x1000 });
+      cpuInterrupt({ pc: 0x1000, code: null });
       expect(gteCommands).to.eql([NCLIP & 0x1ffffff]);
     });
 
     it('should not execute other COP2 instructions', async () => {
       map[0x1000 >>> 2] = MTC2;
-      cpuInterrupt({ pc: 0x1000 });
+      cpuInterrupt({ pc: 0x1000, code: null });
       expect(gteCommands).to.eql([]);
     });
 
     it('should not execute the GTE command when no interrupt is taken', async () => {
       cpu.imask = 0;
       map[0x1000 >>> 2] = RTPS;
-      cpuInterrupt({ pc: 0x1000 });
+      cpuInterrupt({ pc: 0x1000, code: null });
       expect(gteCommands).to.eql([]);
     });
 

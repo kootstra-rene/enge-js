@@ -23,6 +23,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
   // fills work on a CPU-side copy of VRAM, the way the WebGL renderer keeps
   // its VRAM mirror; rasterised pixels are not modelled.
 
+  include('[decl]enge:psx:state');
   const { assemble } = include('enge:psx:test-asm');
 
   /** @typedef {ReturnType<typeof createRenderer>} TestRenderer - the renderer stub: VRAM on the CPU side, draws recorded */
@@ -39,6 +40,13 @@ mdlr('enge:psx:test-machine', ({ include }) => {
 
   const createRenderer = () => {
     const vram = new Uint16Array(1024 * 512);
+    /**
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {Uint16Array} buffer - gets the pixels, in rows of w
+     */
     const copy = (x, y, w, h, buffer) => {
       let o = 0;
       for (let j = 0; j < h; ++j) {
@@ -46,6 +54,13 @@ mdlr('enge:psx:test-machine', ({ include }) => {
         for (let i = 0; i < w; ++i) { buffer[o++] = vram[row + ((x + i) & 1023)]; }
       }
     };
+    /**
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {Uint16Array} buffer - the pixels, in rows of w
+     */
     const paste = (x, y, w, h, buffer) => {
       let o = 0;
       for (let j = 0; j < h; ++j) {
@@ -66,6 +81,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
         paste(dx, dy, w, h, buffer);
       },
       // GP0(02h), as enge-webgl.js fillRectangle/clearVRAM do it
+      /** @param {PacketWords} data - colour, xy and size */
       fillRectangle(data) {
         const x = (data[1] << 16 >> 16) & 0x3f0;
         const y = (data[1] >> 16) & 0x1ff;
@@ -137,6 +153,10 @@ mdlr('enge:psx:test-machine', ({ include }) => {
       poke16: (addr, value) => { ram.setUint16(ramIndex(addr), value & 0xffff, true); clearCodeCache(ramIndex(addr) & ~3, 4); },
       poke8: (addr, value) => { ram.setUint8(ramIndex(addr), value & 0xff); clearCodeCache(ramIndex(addr) & ~3, 4); },
 
+      /**
+       * @param {number} addr - where in RAM
+       * @param {number[]} words - the words to put there
+       */
       load(addr, words) {
         const base = ramIndex(addr);
         words.forEach((word, i) => ram.setUint32(base + 4 * i, word >>> 0, true));
@@ -201,6 +221,11 @@ mdlr('enge:psx:test-machine', ({ include }) => {
 
       // Advance until predicate() is true or the budget runs out; returns the
       // cycles it took, or -1.
+      /**
+       * @param {() => boolean} predicate
+       * @param {number} [cycles] - the budget
+       * @param {number} [step] - cycles between two asks
+       */
       idleUntil(predicate, cycles = PSX_SPEED, step = 16) {
         const start = psx.clock;
         while (!predicate()) {
