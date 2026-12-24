@@ -332,6 +332,10 @@ mdlr('enge:psx:dma', ({ include }) => {
     },
     wr08: (addr, data) => narrowWrite(addr, data & 0xff, 0xff << ((addr & 3) << 3), (addr & 3) << 3),
     wr16: (addr, data) => narrowWrite(addr, data & 0xffff, 0xffff << ((addr & 2) << 3), (addr & 2) << 3),
+    /**
+     * @param {number} addr
+     * @param {number} data
+     */
     wr32: (addr, data) => {
       const write = $wr32.get(addr & 0x3ffc);
       if (write) { write(data); }

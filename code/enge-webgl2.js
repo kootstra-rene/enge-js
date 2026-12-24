@@ -440,11 +440,13 @@ mdlr('enge:webgl2', ({ include }) => {
         this.displayBuffer = gl.createBuffer();
         // display shader variants by FMV filter (0 off, 1 smooth, 2 xBR) and
         // screen filter (0 off, 1 xBR, 2 Super-xBR)
+        /** @type {Map<string, DisplayProgram>} */
         this.displayPrograms = new Map();
         this.programDisplay = getDisplayProgram(this, settings.fmvFilter | 0, screenFilterActive(0) ? settings.screenFilter | 0 : 0);
         this.renderBuffer = gl.createBuffer();
         // pixel shader variants by check mask and the filters in use (see
         // getRendererProgram); the unfiltered ones are made up front
+        /** @type {Map<number, RendererProgram>} */
         this.rendererPrograms = new Map();
         for (const buffer of this.buffers) { buffer.setStride(filtersActive ? 36 : 28); }
         this.programRenderer = getRendererProgram(this, false, 0, 0);
@@ -513,10 +515,20 @@ mdlr('enge:webgl2', ({ include }) => {
       return buffer;
     }
 
+    /** @param {Uint16Array} buffer - VRAM of a save state */
     setVramState(buffer) {
       this.storeImage({ x: 0, y: 0, w: 1024, h: 512, pixelCount: 1024 * 512, buffer });
     }
 
+    /**
+     * Copies a rectangle of VRAM, from (sx, sy) to (dx, dy).
+     * @param {number} sx
+     * @param {number} sy
+     * @param {number} dx
+     * @param {number} dy
+     * @param {number} w
+     * @param {number} h
+     */
     moveImage(sx, sy, dx, dy, w, h) {
       this.seenRender = true;
       flushVertexBuffer();
@@ -547,6 +559,15 @@ mdlr('enge:webgl2', ({ include }) => {
     // with a shader from vramShadow (synced over both areas), so overlapping
     // copies read the source as it was before the copy, like the blit path.
     // Clipped at the VRAM edge like the blits.
+    /**
+     * @param {number} sx
+     * @param {number} sy
+     * @param {number} dx
+     * @param {number} dy
+     * @param {number} w
+     * @param {number} h
+     * @param {number} mask - the mask bits of the GPU's status: set mask and check mask
+     */
     moveImageMasked(sx, sy, dx, dy, w, h, mask) {
       w = Math.min(w, 1024 - sx, 1024 - dx);
       h = Math.min(h, 512 - sy, 512 - dy);
@@ -582,6 +603,7 @@ mdlr('enge:webgl2', ({ include }) => {
       gl_bindFramebuffer(READ_FRAMEBUFFER, null);
     }
 
+    /** @param {VramImage} img - written to VRAM */
     storeImage(img) {
       this.seenRender = true;
       flushVertexBuffer();
@@ -649,6 +671,10 @@ mdlr('enge:webgl2', ({ include }) => {
       gl_bindFramebuffer(FRAMEBUFFER, null);
     }
 
+    /**
+     * @param {number} mode - the semi-transparency mode, 4 for none
+     * @param {WebGLProgram} program - the program to draw with
+     */
     setTransparencyMode(mode, program) {
       gl.useProgram(program);
 
@@ -912,11 +938,20 @@ mdlr('enge:webgl2', ({ include }) => {
       }
     }
 
+    /**
+     * The drawing offset.
+     * @param {number} x
+     * @param {number} y
+     */
     setDrawAreaOF(x, y) {
       $gpu.daX = x;
       $gpu.daY = y;
     }
 
+    /**
+     * @param {number} x
+     * @param {number} y
+     */
     setDrawAreaTL(x, y) {
       $gpu.daL = x;
       $gpu.daT = y;
@@ -924,6 +959,10 @@ mdlr('enge:webgl2', ({ include }) => {
       $gpu.daM = true;
     }
 
+    /**
+     * @param {number} x
+     * @param {number} y
+     */
     setDrawAreaBR(x, y) {
       $gpu.daR = x;
       $gpu.daB = y;
@@ -985,6 +1024,7 @@ mdlr('enge:webgl2', ({ include }) => {
       return scale;
     }
 
+    /** @param {string} mode - what part of VRAM is shown */
     setMode(mode) {
       this.mode = mode;
       this.seenRender = true;

@@ -38,6 +38,7 @@ mdlr('enge:psx:cpu', ({ include }) => {
     // Raise a pulsed IRQ. Devices can raise one outside an event callback (for
     // example a DMA completing inside a register write), so request an
     // interrupt check: otherwise it is only taken at the next scheduled event.
+    /** @param {number} mask - the interrupt's bit in I_STAT */
     raiseIrq: (mask) => {
       cpu.istat |= mask;
       cpu.requestInterruptCheck();
@@ -45,6 +46,10 @@ mdlr('enge:psx:cpu', ({ include }) => {
 
     // I_STAT is edge triggered: a bit is only set when the device's IRQ line
     // goes from inactive to active. Pulsed IRQs set the line and release it.
+    /**
+     * @param {number} mask - the interrupt's bit in I_STAT
+     * @param {boolean} active - the device's line
+     */
     setIrqLine: (mask, active) => {
       if (active) {
         if (!(cpu.irqLines & mask)) { cpu.raiseIrq(mask); }
@@ -55,6 +60,7 @@ mdlr('enge:psx:cpu', ({ include }) => {
       }
     },
 
+    /** @param {number} reg - the cop0 register */
     getCtrl: (reg) => {
       switch (reg) {
         case 12: return cpu.sr >> 0;
@@ -73,6 +79,10 @@ mdlr('enge:psx:cpu', ({ include }) => {
       psx.eventClock = 0;
     },
 
+    /**
+     * @param {number} reg - the cop0 register
+     * @param {number} value
+     */
     setCtrl: (reg, value) => {
       cop[reg] = value >> 0;
       switch (reg) {
@@ -116,6 +126,10 @@ mdlr('enge:psx:cpu', ({ include }) => {
       };
     },
 
+    /**
+     * @param {number} reg - the general register to store
+     * @param {number} addr
+     */
     swl: (reg, addr) => {
       let data = machine.memRead32((addr & ~3) & 0x01ffffff) >>> 0;
       switch (addr & 3) {
@@ -127,6 +141,10 @@ mdlr('enge:psx:cpu', ({ include }) => {
       machine.memWrite32((addr & ~3) & 0x01ffffff, data);
     },
 
+    /**
+     * @param {number} reg - the general register to store
+     * @param {number} addr
+     */
     swr: (reg, addr) => {
       let data = machine.memRead32((addr & ~3) & 0x01ffffff) >>> 0;
       switch (addr & 3) {
@@ -151,6 +169,10 @@ mdlr('enge:psx:cpu', ({ include }) => {
       return (a16 << 16) | a00;
     },
 
+    /**
+     * @param {number} a
+     * @param {number} b
+     */
     mult: (a, b) => {
       a >>= 0; b >>= 0;
       let n = 0;
@@ -177,6 +199,10 @@ mdlr('enge:psx:cpu', ({ include }) => {
       }
     },
 
+    /**
+     * @param {number} a
+     * @param {number} b
+     */
     multu: (a, b) => {
       a >>>= 0; b >>>= 0;
       let a00 = a & 0xffff;

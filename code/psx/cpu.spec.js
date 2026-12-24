@@ -6,9 +6,11 @@ mdlr('[test]enge:psx:cpu', ({ include, test }) => {
   const vector = { pc: 0x80000080 };
 
   // Records the GTE commands executed; every command takes 8 cycles.
+  /** @type {number[]} */
   const gteCommands = [];
   const gte = {
     cycles: () => 8,
+    /** @param {number} command */
     command: (command) => gteCommands.push(command),
   };
 

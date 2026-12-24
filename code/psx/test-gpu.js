@@ -88,16 +88,23 @@ mdlr('enge:psx:test-gpu', () => {
 
       gpuStatus: () => r32(GPU_STATUS),
       gpuRead: () => r32(GPU_DATA),
+      /** @param {number} v - a GP0 word */
       gpuWrite: v => w32(GPU_DATA, v),
       pollWhile,
 
       // gpu.h
       waitGPU: () => pollWhile(() => (r32(GPU_STATUS) & 0x04000000) === 0),
+      /** @param {number} v - a GP0 word */
       sendGPUData: v => { g.waitGPU(); w32(GPU_DATA, v); },
+      /** @param {number} v - a GP1 word */
       sendGPUStatus: v => w32(GPU_STATUS, v),
       setDisplayMode: ({ hResolution = HR_320, vResolution = VR_240, videoMode = VM_NTSC, colorDepth = CD_15BITS, videoInterlace = VI_OFF, hResolutionExtended = HRE_NORMAL } = {}) =>
         g.sendGPUStatus(0x08000000 | hResolution | (vResolution << 2) | (videoMode << 3) | (colorDepth << 4) | (videoInterlace << 5) | (hResolutionExtended << 6)),
       setDisplayArea: (x, y) => g.sendGPUStatus(0x05000000 | x | (y << 10)),
+      /**
+       * @param {number} x1
+       * @param {number} x2
+       */
       setHorizontalRange: (x1, x2) => g.sendGPUStatus(0x06000000 | (x1 + 0x260) | ((x1 + x2 + 0x260) << 12)),
       setVerticalRange: (y1, y2) => g.sendGPUStatus(0x07000000 | y1 | (y2 << 10)),
       setDrawingArea: (x1, y1, x2, y2) => {
@@ -105,6 +112,7 @@ mdlr('enge:psx:test-gpu', () => {
         g.sendGPUData(0xe4000000 | (x2 - 1) | ((y2 - 1) << 10));
       },
       setDrawingOffset: (x, y) => g.sendGPUData(0xe5000000 | (x & 0x7ff) | ((y & 0x7ff) << 11)),
+      /** @param {{ c?: { r?: number, g?: number, b?: number }, x: number, y: number, w: number, h: number }} rect - what to fill, and the colour: black unless given */
       fastFill: ({ c: { r = 0, g: gg = 0, b = 0 } = {}, x, y, w, h }) => g.send(0x02000000 | r | (gg << 8) | (b << 16), x | (y << 16), w | (h << 16)),
       enableDisplay: () => g.sendGPUStatus(0x03000000),
       disableDisplay: () => g.sendGPUStatus(0x03000001),
@@ -173,9 +181,16 @@ mdlr('enge:psx:test-gpu', () => {
         }
         return dst;
       },
+      /**
+       * @param {number} x
+       * @param {number} y
+       * @param {number} w
+       * @param {number} h
+       */
       rasterClearTestRegion: (x, y, w, h) => g.rasterFillRect(x, y, w, h, RASTER_SENTINEL),
 
       // primitives: one waitGPU() before the command, none between words
+      /** @param {...number} words - the command and what follows it */
       send(...words) {
         g.waitGPU();
         for (const word of words) { w32(GPU_DATA, word >>> 0); }
@@ -194,6 +209,7 @@ mdlr('enge:psx:test-gpu', () => {
         g.send(0x30000000 | (c0 & 0xffffff), xy(x0, y0), c1 & 0xffffff, xy(x1, y1), c2 & 0xffffff, xy(x2, y2)),
       rasterSetAbr: abr => g.sendGPUData(0xe1000400 | ((abr & 3) << 5)),
       rasterSetMaskCtrl: (setMask, checkMask) => g.sendGPUData(0xe6000000 | (setMask & 1) | ((checkMask & 1) << 1)),
+      /** @param {boolean} on */
       rasterSetDither: on => g.sendGPUData(on ? 0xe1000600 : 0xe1000400),
       rasterFlushPrimitive: () => g.waitGPU(),
     };

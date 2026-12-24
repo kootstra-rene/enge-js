@@ -762,6 +762,7 @@ mdlr('enge:psx:index', ({ include }) => {
     evt.stopPropagation();
     evt.preventDefault();
 
+    /** @type {FileList} */
     const fileList = evt.dataTransfer ? evt.dataTransfer.files : evt.target.files;
 
     /** @type {File[]} */
@@ -786,6 +787,7 @@ mdlr('enge:psx:index', ({ include }) => {
 
   // Swaps the disc like on a real console: open the shell, insert the next disc and keep
   // the shell open for a second of emulated time, so the game notices the disc changed.
+  /** @param {File[]} selectedFiles - the next disc's files */
   const changeDisc = async (selectedFiles) => {
     cdr.openShell();
     try {

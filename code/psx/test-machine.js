@@ -32,6 +32,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
    * @property {TestRenderer} [renderer] - the renderer to use instead of a new stub
    */
 
+  /** @typedef {{ from: number, cause: number, epc: number, sr: number, badvaddr: number }} TestException - an exception the CPU took: where it came from, and cop0's registers then */
   const RETURN = 0x80000ff0;   // `call` returns here
   const IDLE = 0x80000f00;     // `idle` spins here, 16 cycles per pass
   const STACK = 0x801ffff0;
@@ -96,6 +97,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
       drawRectangle(...args) { this.draws.push(['rectangle', ...args]); },
       drawTriangle(...args) { this.draws.push(['triangle', ...args]); },
       getVramState: () => new Uint16Array(vram),
+      /** @param {Uint16Array} buffer */
       setVramState: buffer => vram.set(buffer),
       onVBlankBegin() { ++this.fpsCounter; },
       onVBlankEnd: noop,
@@ -138,19 +140,49 @@ mdlr('enge:psx:test-machine', ({ include }) => {
       tty: () => String.fromCharCode(...tty),
 
       // bus accesses as the CPU makes them (with their access time)
+      /** @param {number} addr */
       read8: addr => machine.memRead8(phys(addr)),
+      /** @param {number} addr */
       read16: addr => machine.memRead16(phys(addr)),
+      /** @param {number} addr */
       read32: addr => machine.memRead32(phys(addr)),
+      /**
+       * @param {number} addr
+       * @param {number} value
+       */
       write8: (addr, value) => machine.memWrite8(phys(addr), value),
+      /**
+       * @param {number} addr
+       * @param {number} value
+       */
       write16: (addr, value) => machine.memWrite16(phys(addr), value),
+      /**
+       * @param {number} addr
+       * @param {number} value
+       */
       write32: (addr, value) => machine.memWrite32(phys(addr), value),
 
       // RAM without side effects or timing
+      /** @param {number} addr */
       peek32: addr => ram.getUint32(ramIndex(addr), true),
+      /** @param {number} addr */
       peek16: addr => ram.getUint16(ramIndex(addr), true),
+      /** @param {number} addr */
       peek8: addr => ram.getUint8(ramIndex(addr)),
+      /**
+       * @param {number} addr
+       * @param {number} value
+       */
       poke32: (addr, value) => { ram.setUint32(ramIndex(addr), value >>> 0, true); clearCodeCache(ramIndex(addr), 4); },
+      /**
+       * @param {number} addr
+       * @param {number} value
+       */
       poke16: (addr, value) => { ram.setUint16(ramIndex(addr), value & 0xffff, true); clearCodeCache(ramIndex(addr) & ~3, 4); },
+      /**
+       * @param {number} addr
+       * @param {number} value
+       */
       poke8: (addr, value) => { ram.setUint8(ramIndex(addr), value & 0xff); clearCodeCache(ramIndex(addr) & ~3, 4); },
 
       /**
@@ -171,6 +203,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
       },
 
       exceptions: [],
+      /** @type {((exception: TestException) => number | undefined) | null | undefined} gives where to go on, EPC + 4 unless it does; null leaves exceptions to the code that runs */
       onException: undefined,
 
       // Run from pc until execution reaches `until` (block granularity) or
@@ -194,6 +227,10 @@ mdlr('enge:psx:test-machine', ({ include }) => {
       },
 
       // Call the function at addr with up to four arguments; returns v0/v1.
+      /**
+       * @param {number} addr
+       * @param {...(number | { until?: number, cycles?: number })} args - the arguments, and after them how to run it: as `run` takes it
+       */
       call(addr, ...args) {
         const opts = (args.length && typeof args[args.length - 1] === 'object') ? args.pop() : {};
         args.forEach((value, i) => { cpu.gpr[4 + i] = value >> 0; });
@@ -206,6 +243,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
 
       // Let `cycles` pass with the CPU spinning in a loop (events, DMA and
       // interrupts happen as they would).
+      /** @param {number} cycles */
       idle(cycles) {
         const target = psx.clock + cycles;
         let entry = getCacheEntry(IDLE);

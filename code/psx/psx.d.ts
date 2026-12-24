@@ -1,5 +1,7 @@
 // Auto-generated from [decl]enge:psx — do not edit
 
+export type PsxEventCallback = (self: PsxEvent, clock: number) => void;
+
 /** A scheduled event of the machine's clock (`psx.addEvent` of `enge:psx:core`). */
 export type PsxEvent = {
   id: number;
@@ -10,7 +12,7 @@ export type PsxEvent = {
   /** When it was set */
   start: number;
   /** Runs it */
-  cb: (self: PsxEvent, clock: number) => void;
+  cb: PsxEventCallback;
 };
 
 export type SchedulerState = {
@@ -26,7 +28,7 @@ export type Scheduler = {
   /** when the next event is due */
   eventClock: number;
   /** runs it after that many cycles */
-  addEvent: (clocks: number, cb: (self: PsxEvent, clock: number) => void) => PsxEvent;
+  addEvent: (clocks: number, cb: PsxEventCallback) => PsxEvent;
   /** again, counted from when it was due */
   updateEvent: (event: PsxEvent, clocks: number) => PsxEvent;
   /** again, counted from now */

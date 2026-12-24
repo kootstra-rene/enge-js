@@ -27,6 +27,10 @@ mdlr('[test]enge:psx:rtc', ({ include, test }) => {
     const events = [];
     const psx = schedulerOf({
       clock: 0,
+      /**
+       * @param {number} clocks
+       * @param {PsxEventCallback} cb
+       */
       addEvent: (clocks, cb) => {
         const event = { cb, active: true, start: psx.clock, clock: psx.clock + clocks };
         events.push(event);
@@ -45,6 +49,7 @@ mdlr('[test]enge:psx:rtc', ({ include, test }) => {
       /** @param {PsxEvent} e */
       unsetEvent: e => { e.active = false; return e; },
       eventCycles: e => psx.clock - e.start,
+      /** @param {number} cycles */
       advance: cycles => {
         const end = psx.clock + cycles;
         for (;;) {

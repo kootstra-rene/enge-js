@@ -151,6 +151,7 @@ mdlr('enge:psx:test-spu', ({ include }) => {
 
       spu_busy_wait: cycles => { const n = Math.trunc(cycles / 3); if (n) { m.call(busy.spu_busy_wait, n); } },
       // for (volatile int i = 0; i < n; i++);
+      /** @param {number} n - how many times round */
       volatile_loop: n => m.call(busy.volatile_loop, n),
       // a polling loop of at most `polls` reads; one read is a few cycles
       /**
@@ -159,8 +160,18 @@ mdlr('enge:psx:test-spu', ({ include }) => {
        */
       poll: (polls, done) => { for (let i = 0; i < polls; ++i) { if (done()) { return true; } m.idle(4); } return done(); },
       // an unbounded polling loop, bounded here by `cycles`
+      /**
+       * @param {() => boolean} done
+       * @param {number} [cycles] - how long at most
+       */
       wait: (done, cycles = 33868800) => m.idleUntil(done, cycles, 8) >= 0,
 
+      /**
+       * @param {number} spuByteAddr - where in sound RAM
+       * @param {number} cpuAddr - where in RAM
+       * @param {number} bytes
+       * @param {number} isRead - 1 from sound RAM, 0 to it
+       */
       spu_dma_sync(spuByteAddr, cpuAddr, bytes, isRead) {
         const tsa = (spuByteAddr >>> 3) & 0xffff;
         const modeBits = isRead ? 0x0030 : 0x0020;
@@ -196,8 +207,13 @@ mdlr('enge:psx:test-spu', ({ include }) => {
         bounce.set(data.subarray(0, Math.min(bytes, data.length)));
         s.spu_dma_sync(spuAddr, hw.addressOf(bounce), bytes, 0);
       },
+      /**
+       * @param {number} spuAddr - where in sound RAM
+       * @param {RamBuffer | Uint8Array | Int16Array | number[]} dst
+       * @param {number} bytes
+       */
       spu_read_sync(spuAddr, dst, bytes) {
-        if (dst.address !== undefined) { return s.spu_dma_sync(spuAddr, hw.addressOf(dst), bytes, 1); }
+        if (!Array.isArray(dst) && 'address' in dst) { return s.spu_dma_sync(spuAddr, hw.addressOf(dst), bytes, 1); }
         const bounce = s.bounce(bytes);
         s.spu_dma_sync(spuAddr, hw.addressOf(bounce), bytes, 1);
         if (dst.buffer) {
@@ -208,6 +224,7 @@ mdlr('enge:psx:test-spu', ({ include }) => {
           for (let i = 0; i < Math.min(bytes, dst.length); ++i) { dst[i] = bounce[i]; }
         }
       },
+      /** @type {(bytes: number) => RamBuffer} a buffer in RAM of at least that many bytes, the same one each time */
       bounce: (() => { let buffer = null; return bytes => { if (!buffer || buffer.length < bytes) { buffer = hw.alloc(Uint8Array, Math.max(bytes, 0x4000)); } return buffer; }; })(),
 
       spu_wait_status_bit11_flip() {
@@ -239,6 +256,10 @@ mdlr('enge:psx:test-spu', ({ include }) => {
 
       // voice 1 with the envelope at peak from the first sample, so the
       // capture mirror is the raw decoded waveform
+      /**
+       * @param {number} spuAddr - where in sound RAM the sample starts
+       * @param {number} pitch - the sample rate, 1000h for 44100 Hz
+       */
       spu_voice1_keyon(spuAddr, pitch) {
         hw.SPU_VOICES[1].sampleRate = pitch;
         hw.SPU_VOICES[1].sampleStartAddr = spuAddr >>> 3;

@@ -38,9 +38,15 @@ mdlr('enge:psx:test-hw', ({ include }) => {
           if (mask === null) { return signed ? v | 0 : v >>> 0; }
           return signed ? (v << (32 - bits)) >> (32 - bits) : v & mask;
         },
+        /** @param {number} v */
         set: v => write(addr, v),
       });
     };
+    /**
+     * Registers side by side, as one object.
+     * @param {number} base - the address of the first
+     * @param {[name: string, offset: number, bits: number, signed?: boolean][]} fields
+     */
     const struct = (base, fields) => {
       const obj = {};
       for (const [name, offset, bits, signed] of fields) { reg(obj, name, base + offset, bits, signed); }

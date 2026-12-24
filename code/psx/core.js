@@ -15,6 +15,12 @@ mdlr('enge:psx:core', ({ include }) => {
     eventClock: 0.0,
   }
 
+  /**
+   * Runs it after that many cycles.
+   * @param {number} clocks
+   * @param {PsxEventCallback} cb
+   * @returns {PsxEvent}
+   */
   psx.addEvent = (clocks, cb) => {
     const event = {
       id: ++lastId,
@@ -88,6 +94,11 @@ mdlr('enge:psx:core', ({ include }) => {
     return event;
   }
 
+  /**
+   * Runs what is due.
+   * @param {CacheEntry} entry - the block that would run next
+   * @returns {CacheEntry} the block to go on with
+   */
   psx.handleEvents = (entry) => {
     let eventClock = Number.MAX_SAFE_INTEGER;
 

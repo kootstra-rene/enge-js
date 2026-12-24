@@ -60,6 +60,10 @@ mdlr('[test]enge:psx:rec', ({ include, test }) => {
     const { cpu: realCpu } = include('enge:psx:cpu', shared);
     cpu = machine.cpu = cpuOf({
       lwl: realCpu.lwl, lwr: realCpu.lwr,
+      /**
+       * @param {number} reg
+       * @param {number} value
+       */
       setCtrl: (reg, value) => cpu.writes.push([reg, value]),
       rfe: () => cpu.writes.push(['rfe']),
       writes: [],

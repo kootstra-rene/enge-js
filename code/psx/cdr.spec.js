@@ -1,6 +1,7 @@
 mdlr('[test]enge:psx:cdr', ({ include, test }) => {
 
   const { describe, it, expect, beforeEach } = test;
+  include('[decl]enge:psx');
   const { schedulerOf } = include('enge:psx:test-parts');
 
   const PSX_SPEED = 44100 * 768;
@@ -10,15 +11,27 @@ mdlr('[test]enge:psx:cdr', ({ include, test }) => {
     const events = [];
     const psx = schedulerOf({
       clock: 0,
+      /**
+       * @param {number} clocks
+       * @param {PsxEventCallback} cb
+       */
       addEvent: (clocks, cb) => {
         const event = { active: true, clock: psx.clock + clocks, cb };
         events.push(event);
         return event;
       },
+      /**
+       * @param {PsxEvent} event
+       * @param {number} clocks
+       */
       setEvent: (event, clocks) => {
         event.active = true;
         event.clock = psx.clock + clocks;
       },
+      /**
+       * @param {PsxEvent} event
+       * @param {number} clocks
+       */
       updateEvent: (event, clocks) => {
         event.active = true;
         event.clock += clocks;
@@ -27,6 +40,7 @@ mdlr('[test]enge:psx:cdr', ({ include, test }) => {
         event.active = false;
       },
       // Fires due events in clock order until `cycles` have passed.
+      /** @param {number} cycles */
       run: cycles => {
         const end = psx.clock + cycles;
         for (let guard = 0; guard < 100000; guard++) {

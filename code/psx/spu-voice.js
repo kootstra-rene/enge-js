@@ -304,6 +304,7 @@ mdlr('enge:psx:spu-voice', ({ include }) => {
     // the next voice's pitch modulation take it
     lastVolume: 0,
 
+    /** @param {number} voiceId - 0 to 23 */
     setId(voiceId) {
       id = voiceId;
       if (voiceId === 1) { voice.capture = 0x0800; }
@@ -368,10 +369,12 @@ mdlr('enge:psx:spu-voice', ({ include }) => {
     },
 
     // VOLX: the current left or right volume
+    /** @param {number} right - not 0 for the right volume */
     volx(right) {
       return (right ? volumeRight : volumeLeft) & 0xffff;
     },
 
+    /** @param {number} offset - the IRQ address, in sound RAM */
     checkIrq(offset) {
       return (currentBlock <= offset) && (offset < (currentBlock + 16));
     },
@@ -393,11 +396,13 @@ mdlr('enge:psx:spu-voice', ({ include }) => {
       startAdsrAttack();
     },
 
+    /** @param {number} enabled - not 0 when the voice's bit is set */
     echoOn(enabled) {
       // todo: reverb
       voice.reverb = enabled;
     },
 
+    /** @param {boolean} enabled */
     modOn(enabled) {
       pitchModulationEnabled = enabled;
     },

@@ -545,6 +545,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
       return { x: gpu.dispX, y: gpu.dispY, w: width, h: height };
     },
 
+    /** @param {number} scanline */
     onScanLine: function (scanline) {
       gpu.hline = scanline;
       let interlaced = gpu.status & (1 << 22);
@@ -645,6 +646,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     drawStartAt: () => drawStart,
 
     // GP0 written by the CPU
+    /** @param {number} data - the word */
     cpuWriteGP0: data => {
       sync(false);
       if (fifo.length >> 1 >= FIFO_SIZE) { return; } // full: the word is lost
@@ -1118,6 +1120,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
       gpu.imageWrite = false;
     },
 
+    /** @type {DmaTransfer} */
     dmaTransferMode0200: function (addr, blck) {
       if (!(addr & 0x007fffff)) { return 0x10; }
       var transferSize = (blck >> 16) * (blck & 0xFFFF) << 1;
@@ -1142,6 +1145,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
 
     // Block DMA to GP0: every word is a GP0 write, a command or the data of
     // a VRAM transfer in progress, as the CPU would write it.
+    /** @type {DmaTransfer} */
     dmaTransferMode0201: function (addr, blck) {
       const total = (((blck >>> 16) || 0x10000) * ((blck & 0xffff) || 0x10000)) >>> 0;
       addr &= 0x001ffffc;
@@ -1159,6 +1163,10 @@ mdlr('enge:psx:gpu', ({ include }) => {
     // returns where it stopped: { next, words, done }, `next` being the node
     // to continue with, or the terminating link once done. Bits 0-1 of the
     // links are ignored; a list may loop forever, as on hardware.
+    /**
+     * @param {number} addr - the link to start at
+     * @param {number} budget - how many words at most
+     */
     dmaLinkedListStep: function (addr, budget) {
       if (fifo.length) { sync(true); }
       if (dmaIndex !== 0) { machine.abort('not implemented') }
@@ -1180,6 +1188,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
 
     // a whole list at once (at most 1M words): what the DMA controller does a
     // stretch at a time
+    /** @param {number} addr - the list's first link */
     dmaTransferMode0401: function (addr) {
       let total = 0;
       for (;;) {
@@ -1190,6 +1199,10 @@ mdlr('enge:psx:gpu', ({ include }) => {
       }
     },
 
+    /**
+     * @param {number} addr - the last link of the table to make
+     * @param {number} blck - how many links
+     */
     dmaLinkedListMode0002: function (addr, blck) {
       if (!addr) { return; }
       if ((addr & ~3) === 0) {

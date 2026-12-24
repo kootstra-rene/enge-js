@@ -1341,6 +1341,7 @@ mdlr('enge:psx:cdr', ({ include }) => {
         }
       },
 
+      /** @type {DmaTransfer} */
       dmaTransferMode0000: (addr, blck) => {
         if (!(addr & 0x007fffff)) { return 0x10; }
 
@@ -1530,6 +1531,7 @@ mdlr('enge:psx:cdr', ({ include }) => {
         return { size: files.reduce((size, file) => size + file.byteLength, 0), sectors: localImage.sectors, files };
       },
 
+      /** @param {string} url - the disc's image on a server that answers byte ranges */
       setCdImageURL: async (url) => {
         return machine.cdr.setCdImageURLs([url]);
       },

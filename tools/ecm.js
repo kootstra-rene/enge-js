@@ -111,6 +111,7 @@ mdlr('enge:tools:ecm', ({ include }) => {
       buffer = grown;
     };
     return {
+      /** @param {number} value */
       byte(value) { reserve(1); buffer[length++] = value; },
       bytes(src, start, end) { reserve(end - start); buffer.set(src.subarray(start, end), length); length += end - start; },
       result() { return buffer.slice(0, length); },
