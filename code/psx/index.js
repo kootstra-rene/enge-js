@@ -554,6 +554,11 @@ mdlr('enge:psx:index', ({ include }) => {
         throw new Error(`Save state mismatch: ${key} does not match the currently loaded emulator`);
       }
     }
+    // the file says what the VRAM is: only an image goes to the renderer
+    const vram = state.rendererVram ? restoreSnapshot(state.rendererVram) : null;
+    if (vram !== null && !(vram instanceof Uint16Array) && !(vram instanceof Uint8Array)) {
+      throw new Error('Save state mismatch: its VRAM is not an image');
+    }
 
     const wasRunning = running;
     running = false;
@@ -562,8 +567,8 @@ mdlr('enge:psx:index', ({ include }) => {
       new Uint8Array(map.buffer, 0, 2 * 1024 * 1024).set(base64ToBytes(state.ram));
       restoreValue(cpu, state.cpu);
       restoreValue(gpu, state.gpu);
-      if (state.rendererVram && renderer.setVramState) {
-        renderer.setVramState(restoreSnapshot(state.rendererVram));
+      if (vram && renderer.setVramState) {
+        renderer.setVramState(vram);
       }
       restoreValue(psx, state.psx);
       cdr.setState(state.cdr && restoreSnapshot(state.cdr));
@@ -1062,7 +1067,7 @@ mdlr('enge:psx:index', ({ include }) => {
       }
       catch (error) {
         console.error('Unable to load state:', error);
-        const reason = error.message || 'Unknown error';
+        const reason = (error instanceof Error && error.message) || 'Unknown error';
         const shortReason = reason.startsWith('Save state mismatch:')
           ? 'State Mismatch'
           : reason.includes('incompatible emulator build')
@@ -1107,10 +1112,11 @@ mdlr('enge:psx:index', ({ include }) => {
     }
 
     const uploadStateButton = document.getElementById('upload-state');
-    const uploadStateInput = document.getElementById('upload-state-file');
+    const uploadStateFile = document.getElementById('upload-state-file');
+    const uploadStateInput = uploadStateFile instanceof HTMLInputElement ? uploadStateFile : null;
     uploadStateButton?.addEventListener('click', () => uploadStateInput?.click());
     uploadStateInput?.addEventListener('change', () => {
-      const file = uploadStateInput.files?.[0];
+      const file = uploadStateInput?.files?.[0];
       if (!file) { return; }
       file.text().then(async encoded => {
         loadState(encoded);
@@ -1120,11 +1126,12 @@ mdlr('enge:psx:index', ({ include }) => {
         console.error('Unable to upload state:', error);
         updateStateButton(uploadStateButton, error.message.includes('mismatch') ? 'State Mismatch' : 'Load Failed');
         alert(`Unable to upload save state: ${error.message}`);
-      }).finally(() => { uploadStateInput.value = ''; });
+      }).finally(() => { if (uploadStateInput) { uploadStateInput.value = ''; } });
     });
 
     // Both cards share one file input, so a page only needs the one element.
-    const uploadMemoryCardInput = document.getElementById('upload-memorycard-file');
+    const uploadMemoryCardFile = document.getElementById('upload-memorycard-file');
+    const uploadMemoryCardInput = uploadMemoryCardFile instanceof HTMLInputElement ? uploadMemoryCardFile : null;
     let uploadMemoryCardSlot = 0;
     const uploadMemoryCardButton = slot => document.getElementById(`upload-memorycard${memoryCardSuffix(slot)}`);
     for (const slot of [0, 1]) {
@@ -1134,7 +1141,7 @@ mdlr('enge:psx:index', ({ include }) => {
       });
     }
     uploadMemoryCardInput?.addEventListener('change', () => {
-      const file = uploadMemoryCardInput.files?.[0];
+      const file = uploadMemoryCardInput?.files?.[0];
       if (!file) { return; }
       const slot = uploadMemoryCardSlot;
       const button = uploadMemoryCardButton(slot);
@@ -1147,7 +1154,7 @@ mdlr('enge:psx:index', ({ include }) => {
         console.error(`Unable to upload memory card ${slot + 1}:`, error);
         updateStateButton(button, 'Load Failed');
         alert(`Unable to upload memory card ${slot + 1}: ${error.message}`);
-      }).finally(() => { uploadMemoryCardInput.value = ''; });
+      }).finally(() => { if (uploadMemoryCardInput) { uploadMemoryCardInput.value = ''; } });
     });
 
     const changeDiscButton = document.getElementById('change-disc');

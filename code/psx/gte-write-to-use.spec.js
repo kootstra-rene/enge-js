@@ -66,9 +66,11 @@ mdlr('[test]enge:psx:gte-write-to-use', ({ include, test }) => {
   // common/hardware/cop2.h: command encoding
   const COP2_OP = (fake, sf, mx, v, cv, lm, fn) =>
     ((fake << 20) | (sf << 19) | (mx << 17) | (v << 15) | (cv << 13) | (lm << 10) | fn) >>> 0;
-  const COP2_MX_RT = 0, COP2_MX_LL = 1, COP2_MX_LC = 2, COP2_MX_3 = 3;
-  const COP2_V_V0 = 0, COP2_V_V1 = 1, COP2_V_V2 = 2, COP2_V_IR = 3;
-  const COP2_CV_TR = 0, COP2_CV_BK = 1, COP2_CV_FC = 2, COP2_CV_NONE = 3;
+  // of the matrices (RT, LL, LC, 3), vectors (V0, V1, V2, IR) and
+  // translations (TR, BK, FC, none), 0 to 3 each, only these are used
+  const COP2_MX_RT = 0, COP2_MX_LL = 1, COP2_MX_LC = 2;
+  const COP2_V_V0 = 0, COP2_V_IR = 3;
+  const COP2_CV_TR = 0, COP2_CV_BK = 1, COP2_CV_NONE = 3;
   const COP2_RTPS = (sf, lm) => COP2_OP(1, sf, 0, 0, 0, lm, 0x01);
   const COP2_RTPT = (sf, lm) => COP2_OP(2, sf, 0, 0, 0, lm, 0x30);
   const COP2_NCLIP = COP2_OP(20, 0, 0, 0, 0, 0, 0x06);

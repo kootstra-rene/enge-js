@@ -36,6 +36,7 @@ mdlr('enge:psx:spu-worklet', () => {
       }
 
       reset() {
+        /** @type {Chunk[]} */
         this.queue = [];
         this.offset = 0;
         this.queued = 0;

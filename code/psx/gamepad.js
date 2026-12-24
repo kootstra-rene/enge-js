@@ -12,6 +12,7 @@ mdlr('enge:psx:gamepad', ({ include }) => {
 
   /** @type {string|null} */
   let controller = null;
+  /** @type {(Gamepad|null)[]} the pad of each port */
   const joypads = [null, null];
   /** @type {Map<number, KeyMapping>} */
   const keyboard = new Map();
@@ -211,8 +212,8 @@ mdlr('enge:psx:gamepad', ({ include }) => {
   });
 
   const stick = document.querySelector('[data-virtual-stick]');
-  /** @type {HTMLElement|null|undefined} */
-  const stickKnob = stick?.querySelector('.touch-stick-knob');
+  const knob = stick?.querySelector('.touch-stick-knob');
+  const stickKnob = knob instanceof HTMLElement ? knob : null;
   /** @type {number|null} */
   let stickPointerId = null;
   const stickBits = { up: 16, down: 64, left: 128, right: 32 };

@@ -184,14 +184,17 @@ mdlr('enge:psx:test-spu', ({ include }) => {
       },
       // src / dst: a RAM buffer (hw.ram, hw.alloc), or any other typed array
       // or array of bytes, which goes through a RAM bounce buffer
+      /**
+       * @param {number} spuAddr - where in sound RAM
+       * @param {RamBuffer | Uint8Array | Int16Array | number[]} src
+       * @param {number} bytes
+       */
       spu_write_sync(spuAddr, src, bytes) {
-        if (src.address === undefined) {
-          const data = src.buffer ? new Uint8Array(src.buffer, src.byteOffset, src.byteLength) : Uint8Array.from(src);
-          const bounce = s.bounce(bytes);
-          bounce.set(data.subarray(0, Math.min(bytes, data.length)));
-          src = bounce;
-        }
-        s.spu_dma_sync(spuAddr, hw.addressOf(src), bytes, 0);
+        if (!Array.isArray(src) && 'address' in src) { return s.spu_dma_sync(spuAddr, hw.addressOf(src), bytes, 0); }
+        const data = Array.isArray(src) ? Uint8Array.from(src) : new Uint8Array(src.buffer, src.byteOffset, src.byteLength);
+        const bounce = s.bounce(bytes);
+        bounce.set(data.subarray(0, Math.min(bytes, data.length)));
+        s.spu_dma_sync(spuAddr, hw.addressOf(bounce), bytes, 0);
       },
       spu_read_sync(spuAddr, dst, bytes) {
         if (dst.address !== undefined) { return s.spu_dma_sync(spuAddr, hw.addressOf(dst), bytes, 1); }

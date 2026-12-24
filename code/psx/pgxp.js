@@ -129,7 +129,8 @@ mdlr('enge:psx:pgxp', ({ include }) => {
   // never stored by the CPU, or changed afterwards without a tracked store
   // (DMA, for instance).
   // ---------------------------------------------------------------------------
-  const STORE_SB = 1, STORE_SH = 2, STORE_SW = 3, STORE_SWC2 = 4, STORE_SWLR = 5;
+  // 3 is SW, the kind that is left in noteVertex
+  const STORE_SB = 1, STORE_SH = 2, STORE_SWC2 = 4, STORE_SWLR = 5;
   const lastKind = debug ? new Uint8Array(SHADOW_WORDS) : null;
   const lastPc = debug ? new Uint32Array(SHADOW_WORDS) : null;
   const lastVal = debug ? new Int32Array(SHADOW_WORDS) : null;

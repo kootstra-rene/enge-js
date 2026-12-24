@@ -102,12 +102,22 @@ mdlr('enge:psx:test-hw', ({ include }) => {
 
     // RAM buffers
     let next = 0x80180000;
+    /**
+     * @param {number} addr - where in RAM
+     * @param {Uint8ArrayConstructor|Int16ArrayConstructor} Type - of its elements
+     * @param {number} length - in elements
+     * @returns {RamBuffer}
+     */
     hw.ram = (addr, Type, length) => {
       const array = new Type(m.ram.buffer, (addr >>> 0) & 0x001fffff, length);
-      array.address = addr >>> 0;
-      return array;
+      return Object.assign(array, { address: addr >>> 0 });
     };
     // a fresh RAM buffer for C statics and locals (aligned to 16 bytes)
+    /**
+     * @param {Uint8ArrayConstructor|Int16ArrayConstructor} Type - of its elements
+     * @param {number} length - in elements
+     * @returns {RamBuffer}
+     */
     hw.alloc = (Type, length) => {
       const addr = next;
       next += ((Type.BYTES_PER_ELEMENT * length) + 15) & ~15;

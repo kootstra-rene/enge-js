@@ -24,9 +24,11 @@ mdlr('[test]enge:psx:gte-validation', ({ include, test }) => {
   // common/hardware/cop2.h: command encoding
   const COP2_OP = (fake, sf, mx, v, cv, lm, fn) =>
     ((fake << 20) | (sf << 19) | (mx << 17) | (v << 15) | (cv << 13) | (lm << 10) | fn) >>> 0;
-  const COP2_MX_RT = 0, COP2_MX_LL = 1, COP2_MX_LC = 2, COP2_MX_BAD = 3;
-  const COP2_V_V0 = 0, COP2_V_V1 = 1, COP2_V_V2 = 2, COP2_V_IR = 3;
-  const COP2_CV_TR = 0, COP2_CV_BK = 1, COP2_CV_FC = 2, COP2_CV_NONE = 3;
+  // of the matrices (RT, LL, LC, bad), vectors (V0, V1, V2, IR) and
+  // translations (TR, BK, FC, none), 0 to 3 each, only these are used
+  const COP2_MX_RT = 0;
+  const COP2_V_V0 = 0;
+  const COP2_CV_TR = 0, COP2_CV_NONE = 3;
   const COP2_FN_RTPS = 0x01, COP2_FN_NCLIP = 0x06, COP2_FN_OP = 0x0c, COP2_FN_DPCS = 0x10;
   const COP2_FN_INTPL = 0x11, COP2_FN_MVMVA = 0x12, COP2_FN_NCDS = 0x13, COP2_FN_CDP = 0x14;
   const COP2_FN_NCDT = 0x16, COP2_FN_NCCS = 0x1b, COP2_FN_CC = 0x1c, COP2_FN_NCS = 0x1e;

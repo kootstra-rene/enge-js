@@ -265,6 +265,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
         this.renderMode = mode;
       }
     }
+    /** @param {Uint32Array} data - the vertices waiting to be drawn */
     needsTextureSync(data) {
       if (!this.dirty) { return false; }
 
@@ -378,6 +379,10 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
     }
 
     // Untextured primitives never sample VRAM; snapshot only when it is read.
+    /**
+     * @param {GPUCommandEncoder} encoder
+     * @param {Uint32Array} data - the vertices waiting to be drawn
+     */
     syncTexture(encoder, data) {
       if (!this.dirty) { return; }
       let textured = false;
@@ -402,6 +407,13 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
     }
 
     // what the draw covers, inside the area drawn in, joins the part of VRAM that is dirty
+    /**
+     * @param {Uint32Array} data - the vertices drawn
+     * @param {number} l - the area drawn in
+     * @param {number} t
+     * @param {number} r
+     * @param {number} b
+     */
     markDirty(data, l, t, r, b) {
       let minX = r,
         minY = b,
