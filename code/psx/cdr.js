@@ -202,6 +202,7 @@ mdlr('enge:psx:cdr', ({ include }) => {
     return Math.min(2700000, (distance / 330000) * 2700000 + 20000) >>> 0;
   };
 
+  /** @type {number[]} The result bytes the result register still gives */
   const results = new Array(16);
   /** @type {(...items: number[]) => number} */
   const pushResults = results.push.bind(results);
