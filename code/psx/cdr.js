@@ -6,14 +6,6 @@ mdlr('enge:psx:cdr', ({ include }) => {
   const { hex } = include('enge:hex');
 
   /**
-   * @typedef {object} RemoteFile - one file of a disc on the server, read in HTTP range chunks
-   * @property {string} url
-   * @property {number} size - in bytes
-   * @property {Map<number, Uint8Array>} chunks - the chunks held, by index
-   * @property {Map<number, Promise<Uint8Array>>} pending - the chunks being fetched, by index
-   */
-
-  /**
    * @typedef {object} RemoteImage - a disc on the server: its files back to back
    * @property {RemoteFile[]} files
    * @property {number[]} fileSectors - the sectors of each file

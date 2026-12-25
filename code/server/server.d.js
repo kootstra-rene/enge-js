@@ -22,8 +22,8 @@ mdlr('[decl]enge:server', ({ include }) => {
   /**
    * Where routes are registered: the server's `Router` of `core:router`.
    * @typedef {object} Routes
-   * @property {(path: string, handler: RouteHandler) => void} get
-   * @property {(path: string, handler: RouteHandler) => void} put
+   * @property {(path: string, handler: RouteHandler<ServerContext>) => void} get
+   * @property {(path: string, handler: RouteHandler<ServerContext>) => void} put
    */
 
   /**

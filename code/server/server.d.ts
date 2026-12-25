@@ -17,8 +17,8 @@ export type Stream = {
 
 /** Where routes are registered: the server's `Router` of `core:router`. */
 export type Routes = {
-  get: (path: string, handler: RouteHandler) => void;
-  put: (path: string, handler: RouteHandler) => void;
+  get: (path: string, handler: RouteHandler<ServerContext>) => void;
+  put: (path: string, handler: RouteHandler<ServerContext>) => void;
 };
 
 /** The headers of a request, with `:method` and `:path`; or extra headers of a response. */

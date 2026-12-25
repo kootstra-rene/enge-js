@@ -204,6 +204,177 @@ export type Mdec = {
   dmaTransferMode0201: DmaTransfer;
 };
 
+export type DisplayArea = {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+};
+
+export type LinkedListStep = {
+  next: number;
+  words: number;
+  done: boolean;
+};
+
+export type Gpu = {
+  /** GPUSTAT */
+  status: number;
+  /** the display range, in dots and lines */
+  dispL: number;
+  dispR: number;
+  dispT: number;
+  dispB: number;
+  /** the drawing area, in VRAM pixels */
+  drawAreaX1: number;
+  drawAreaY1: number;
+  drawAreaX2: number;
+  drawAreaY2: number;
+  /** the texture page's colour depth: 0 4-bit, 1 8-bit, 2 15-bit */
+  tp: number;
+  /** the texture page's place in VRAM */
+  tx: number;
+  ty: number;
+  /** the texture window, as written */
+  twin: number;
+  /** not 0 when rectangles' textures are mirrored */
+  txflip: number;
+  tyflip: number;
+  /** added to the texture coordinates of the polygon being drawn */
+  quadU: number;
+  quadV: number;
+  /** the sub-pixel fractions of the packet's words, null when it has none */
+  pgxpFrac: Uint16Array | null;
+  /** the image being transferred */
+  img: VramImage;
+  /** called when the GPU can take a DMA block again */
+  dreqWaiter: (() => void) | null;
+  cyclesToDotClock: (cycles: number) => number;
+  getDisplayArea: () => DisplayArea;
+  onScanLine: (scanline: number) => void;
+  /** GPUREAD */
+  rd32r1810: () => number;
+  /** GPUSTAT */
+  rd32r1814: () => number;
+  /** GP0 */
+  wr32r1810: (data: number) => void;
+  /** GP1 */
+  wr32r1814: (data: number) => void;
+  /** a GP0 word written by the CPU, at the CPU's time */
+  cpuWriteGP0: (data: number) => void;
+  /** whether a DMA block can be taken now */
+  dmaBlockReady: () => boolean;
+  /** when the drawing in progress started */
+  drawStartAt: () => number;
+  /** VRAM to memory */
+  dmaTransferMode0200: DmaTransfer;
+  /** memory to GP0 */
+  dmaTransferMode0201: DmaTransfer;
+  /** walks a display list for at most that many words */
+  dmaLinkedListStep: (addr: number, budget: number) => LinkedListStep;
+  /** walks a whole display list; gives its words, nothing for address 0 */
+  dmaLinkedListMode0002: (addr: number, blck: number) => number | undefined;
+};
+
+export type RemoteFile = {
+  url: string;
+  /** in bytes */
+  size: number;
+  /** the chunks held, by index */
+  chunks: Map<number, Uint8Array>;
+  /** the chunks being fetched, by index */
+  pending: Map<number, Promise<Uint8Array>>;
+};
+
+export type CdImage<File> = {
+  /** in bytes */
+  size: number;
+  /** of 2352 bytes */
+  sectors: number;
+  /** its files: their bytes (`Uint8Array`), or where they are on a server (`RemoteFile`) */
+  files: File[];
+};
+
+export type CdrState = {
+  status: number;
+  statusCode: number;
+  ncmdread: number;
+  ncmdctrl: number;
+  cmdClock: number;
+  asyncCode: number;
+  asyncClock: number;
+  sectorOffset: number;
+  sectorIndex: number;
+  sectorEnd: number;
+  playIndex: number;
+  irq: number;
+  irqEnable: number;
+  mode: number;
+  mute: boolean;
+  currLoc: number;
+  seekLoc: number;
+  setlocPending: boolean;
+  ackStatus: number;
+  volCdLeft2SpuLeft: number;
+  volCdLeft2SpuRight: number;
+  volCdRight2SpuLeft: number;
+  volCdRight2SpuRight: number;
+  volConfigCdLeft2SpuLeft: number;
+  volConfigCdLeft2SpuRight: number;
+  volConfigCdRight2SpuLeft: number;
+  volConfigCdRight2SpuRight: number;
+  pcmidx: number;
+  pcmmax: number;
+  filterFile: number;
+  filterChan: number;
+  shellOpen: boolean;
+  /** of the disc's tracks, -1 for none */
+  currTrackIndex: number;
+  /** the answer bytes not read yet */
+  results: number[];
+  /** the parameter bytes written */
+  params: number[];
+  /** the sector in the buffer */
+  sectorData: Int8Array;
+  pcm: Float32Array;
+  xa: Float32Array;
+  sl: number[];
+  sr: number[];
+};
+
+export type Cdr = {
+  rd08r1800: () => number;
+  /** the next answer byte, nothing when there is none */
+  rd08r1801: () => number | undefined;
+  rd08r1802: () => number;
+  rd08r1803: () => number;
+  wr08r1800: (data: number) => void;
+  wr08r1801: (data: number) => void;
+  wr08r1802: (data: number) => void;
+  wr08r1803: (data: number) => void;
+  /** the drive's mode, as set by Setmode */
+  mode: number;
+  shellOpen: boolean;
+  /** the next stereo sample of the disc's sound */
+  nextpcm: (buf: number[]) => void;
+  /** the sector's data to memory */
+  dmaTransferMode0000: DmaTransfer;
+  setTOC: (tracks: CdTrack[]) => void;
+  openShell: () => void;
+  /** at once, or that much later */
+  closeShell: (delayCycles?: number) => void;
+  getState: () => CdrState;
+  setState: (state: CdrState | null | undefined) => void;
+  /** a disc of one file, as a view of its bytes */
+  setCdImage: (data: { buffer: ArrayBuffer }) => void;
+  /** a disc of files of whole 2352-byte sectors */
+  setCdImages: (dataBuffers: ArrayBuffer[]) => CdImage<Uint8Array>;
+  /** a disc on a server that answers byte ranges */
+  setCdImageURL: (url: string) => Promise<CdImage<RemoteFile>>;
+  /** the same, of several files */
+  setCdImageURLs: (urls: string[]) => Promise<CdImage<RemoteFile>>;
+};
+
 export type StallStatus = {
   /** blocks that ran in the last frame */
   blocksLastFrame: number;
@@ -267,11 +438,9 @@ export type MachineState = {
   cpuException: ((id: number, pc: number) => CacheEntry) | null;
   cpuInterrupt: ((entry: CacheEntry) => CacheEntry) | null;
   joy: Joy | null;
-  /** the CD-ROM drive (`enge:psx:cdr`) */
-  cdr: unknown;
+  cdr: Cdr | null;
   mdc: Mdec | null;
-  /** the GPU (`enge:psx:gpu`) */
-  gpu: unknown;
+  gpu: Gpu | null;
   gte: Gte | null;
   pgxp: Pgxp | null;
   /** read by compiled code */
