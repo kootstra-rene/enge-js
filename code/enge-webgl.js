@@ -47,6 +47,12 @@ mdlr('enge:webgl', ({ include }) => {
     this.index += 8;
   }
 
+  /**
+   * A vertex of one colour.
+   * @param {number} x - in VRAM pixels
+   * @param {number} y
+   * @param {number} c - the colour
+   */
   Uint32Array.prototype.addVertex = function (x, y, c) {
     x = x * 16;
     y = y * 16;
@@ -60,6 +66,17 @@ mdlr('enge:webgl', ({ include }) => {
     this.index += 24;
   }
 
+  /**
+   * A vertex with its place in a texture.
+   * @param {number} x - in VRAM pixels
+   * @param {number} y
+   * @param {number} c - the colour
+   * @param {number} tm - the texture mode, and which texels to draw
+   * @param {number} u
+   * @param {number} v
+   * @param {number} cx - where the CLUT is
+   * @param {number} cy
+   */
   Uint32Array.prototype.addVertexUV = function (x, y, c, tm, u, v, cx, cy) {
     x = x * 16;
     y = y * 16;
@@ -347,7 +364,9 @@ mdlr('enge:webgl', ({ include }) => {
   };
 
   class WebGLRenderer {
+    /** @param {HTMLCanvasElement} canvas - the canvas the display is drawn on */
     constructor(canvas) {
+      /** @type {WebGLRenderingContext} */
       this.gl = null;
       this.programDisplay = null;
       this.vertexBuffer = new Uint32Array(1024 * 1024 >> 2); // 1 MiB, about 43k vertices
@@ -355,6 +374,7 @@ mdlr('enge:webgl', ({ include }) => {
       this.drawOffsetX = 0;
       this.drawOffsetY = 0;
 
+      /** @type {Map<number, number>} by texture mode and CLUT: 1 when it has opaque colours, 2 for transparent ones, 3 for both */
       this.clutInfoCache = new Map();
 
       this.displaymode = 2;
@@ -434,6 +454,15 @@ mdlr('enge:webgl', ({ include }) => {
       this.clutInfoCache.set(key, info);
       return info;
     }
+    /**
+     * Whether a triangle is all to one side of the draw area.
+     * @param {number} x1
+     * @param {number} y1
+     * @param {number} x2
+     * @param {number} y2
+     * @param {number} x3
+     * @param {number} y3
+     */
     outsideDrawArea(x1, y1, x2, y2, x3, y3) {
       if ((x1 < this.drawAreaL) && (x2 < this.drawAreaL) && (x3 < this.drawAreaL)) { return true; }
       if ((x1 > this.drawAreaR) && (x2 > this.drawAreaR) && (x3 > this.drawAreaR)) { return true; }
@@ -566,6 +595,14 @@ mdlr('enge:webgl', ({ include }) => {
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
+    /**
+     * Reads VRAM as it was uploaded into the buffer, in rows of w pixels.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {Uint16Array} buffer
+     */
     loadImage(x, y, w, h, buffer) {
       let o = 0;
       for (let j = 0; j < h; ++j) {
@@ -581,17 +618,27 @@ mdlr('enge:webgl', ({ include }) => {
       return new Uint16Array(this.vram);
     }
 
+    /** @param {Uint16Array | Uint8Array} buffer - VRAM of a save state */
     setVramState(buffer) {
       this.vram.set(buffer);
       this.clutInfoCache.clear();
       this.storeImageInTexture({ x: 0, y: 0, w: 1024, h: 512, pixelCount: 1024 * 512, buffer: this.vram });
     }
 
+    /**
+     * Reads VRAM as it was drawn into the buffer, in rows of w pixels.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {Uint16Array} buffer
+     */
     readRenderedImage(x, y, w, h, buffer) {
       const gl = this.gl;
       // Drawn pixels live in tex16draw; the CPU VRAM mirror only contains uploads.
       // Read the complete source before writing, so overlapping copies are safe.
       this.flushVertexBuffer(true);
+      /** @type {WebGLFramebuffer | null} */
       const framebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.buf16draw);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.tex16draw, 0);
@@ -626,6 +673,15 @@ mdlr('enge:webgl', ({ include }) => {
 
     }
 
+    /**
+     * Copies a rectangle of VRAM, from (sx, sy) to (dx, dy).
+     * @param {number} sx
+     * @param {number} sy
+     * @param {number} dx
+     * @param {number} dy
+     * @param {number} w
+     * @param {number} h
+     */
     moveImage(sx, sy, dx, dy, w, h) {
       const img = machine.gpu.img;
       img.x = dx;
@@ -636,6 +692,7 @@ mdlr('enge:webgl', ({ include }) => {
       this.readRenderedImage(sx, sy, w, h, img.buffer);
       this.storeImage(img);
     }
+    /** @param {VramImage} img - written to VRAM */
     storeImage(img) {
       this.seenRender = true;
       var o = 0;
@@ -653,6 +710,7 @@ mdlr('enge:webgl', ({ include }) => {
       this.storeImageInTexture(img);
     }
     // var tex = new Uint8Array(1024*512*2);
+    /** @param {VramImage} img - a part of VRAM that does not wrap around its edges */
     storeImageInTexture(img) {
       const gl = this.gl;
 
@@ -708,6 +766,10 @@ mdlr('enge:webgl', ({ include }) => {
       buffer.addVertexUV(x2, y2, 0, 7, 0, 0, 0, 0);
       this.flushVertexBuffer(false);
     }
+    /**
+     * @param {string} src - the shader's text
+     * @param {number} type - gl.VERTEX_SHADER or gl.FRAGMENT_SHADER
+     */
     makeShader(src, type) {
       var gl = this.gl;
 
@@ -788,6 +850,7 @@ mdlr('enge:webgl', ({ include }) => {
 
       return buffer;
     }
+    /** @param {number} [mode] - the filter, `gl.NEAREST` when left out */
     createTexture(mode) {
       var gl = this.gl;
       var texture = gl.createTexture();
@@ -818,6 +881,10 @@ mdlr('enge:webgl', ({ include }) => {
 
       gl.enable(gl.SCISSOR_TEST);
     }
+    /**
+     * Draws the vertices so far.
+     * @param {boolean} clip - to the draw area, or to all of VRAM
+     */
     flushVertexBuffer(clip) {
       const gl = this.gl;
 
@@ -911,6 +978,12 @@ mdlr('enge:webgl', ({ include }) => {
           break;
       }
     }
+    /**
+     * The vertex buffer with room for the vertices, in the blend mode of the primitive.
+     * @param {number} cnt - how many vertices
+     * @param {number} pid - the packet's command word, 0 for an opaque one
+     * @returns {Uint32Array}
+     */
     getVertexBuffer(cnt, pid) {
       // 4-bit and 8-bit textures share the packed-VRAM path; 16-bit and
       // reserved texture depth share the direct-colour path. Keep either pair
@@ -925,6 +998,13 @@ mdlr('enge:webgl', ({ include }) => {
 
       return this.vertexBuffer;
     }
+    /**
+     * @param {PacketWords} data
+     * @param {number} c1 - which word of the packet the first colour is
+     * @param {number} xy1 - which word its vertex is
+     * @param {number} c2
+     * @param {number} xy2
+     */
     drawLine(data, c1, xy1, c2, xy2) {
       this.seenRender = true;
 
@@ -975,6 +1055,22 @@ mdlr('enge:webgl', ({ include }) => {
         buffer.addVertex(x2 + 1, y2 + 1, data[c2]);
       }
     }
+    /**
+     * Textured when tx is given.
+     * @param {PacketWords} data
+     * @param {number} c1 - which word of the packet the first colour is
+     * @param {number} xy1 - which word its vertex is
+     * @param {number} c2
+     * @param {number} xy2
+     * @param {number} c3
+     * @param {number} xy3
+     * @param {number} [tx] - the texture page
+     * @param {number} [ty]
+     * @param {number} [uv1] - which word the first texture coordinate is
+     * @param {number} [uv2]
+     * @param {number} [uv3]
+     * @param {number} [cl] - the CLUT
+     */
     drawTriangle(data, c1, xy1, c2, xy2, c3, xy3, tx, ty, uv1, uv2, uv3, cl) {
       this.seenRender = true;
       if ((data[0] & 0x82000000) === 0x80000000 >> 0) { return; } //WebGL2 improvement fix;
@@ -1044,6 +1140,13 @@ mdlr('enge:webgl', ({ include }) => {
         buffer.addVertexUV(x3, y3, data[c3] & 0xfefefe, tm | 16, u3, v3, cx, cy);
       }
     }
+    /**
+     * Textured when tx is given.
+     * @param {PacketWords} data - command, xy and size
+     * @param {number} [tx] - the texture page
+     * @param {number} [ty]
+     * @param {number} [cl] - the CLUT
+     */
     drawRectangle(data, tx, ty, cl) {
       this.seenRender = true;
 
@@ -1101,6 +1204,13 @@ mdlr('enge:webgl', ({ include }) => {
         addQuadUV(this.getVertexBuffer(6, 0), x, y, w, h, c, tm | 16, tl, tt, tr, tb, cx, cy);
       }
     }
+    /**
+     * @param {number} command - the packet's command word, with its colour
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     */
     drawPlainRectangle(command, x, y, w, h) {
       const c = command & 0xfefefe;
       const buffer = this.getVertexBuffer(6, command);
@@ -1117,6 +1227,14 @@ mdlr('enge:webgl', ({ include }) => {
         this.clearVRAM(x, y, w, h, c, true);
       }
     }
+    /**
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {number} color
+     * @param {boolean} clip - to the draw area
+     */
     clearVRAM(x, y, w, h, color, clip) {
       var gl = this.gl;
 
@@ -1164,6 +1282,7 @@ mdlr('enge:webgl', ({ include }) => {
       // if (gl.getError() !== gl.NO_ERROR) debugger;
       gl.bindTexture(gl.TEXTURE_2D, null);
     }
+    /** @param {PacketWords} data - colour, xy and size */
     fillRectangle(data) {
       this.seenRender = true;
 
@@ -1191,16 +1310,29 @@ mdlr('enge:webgl', ({ include }) => {
       buffer.addVertex(x + w, y + h, c);
       this.flushVertexBuffer(false);
     }
+    /**
+     * The drawing offset.
+     * @param {number} x
+     * @param {number} y
+     */
     setDrawAreaOF(x, y) {
       this.drawOffsetX = x;
       this.drawOffsetY = y;
     }
+    /**
+     * @param {number} x
+     * @param {number} y
+     */
     setDrawAreaTL(x, y) {
       this.flushVertexBuffer(true);
       this.drawAreaChange = true;
       this.drawAreaT = y;
       this.drawAreaL = x;
     }
+    /**
+     * @param {number} x
+     * @param {number} y
+     */
     setDrawAreaBR(x, y) {
       this.flushVertexBuffer(true);
       this.drawAreaChange = true;

@@ -1,4 +1,6 @@
-mdlr('enge:psx:test-hw', () => {
+mdlr('enge:psx:test-hw', ({ include }) => {
+
+  include('[decl]enge:psx:test-hw');
 
   /**
    * @typedef {object} Bus - what the registers use of a test machine (enge:psx:test-machine)
@@ -20,7 +22,10 @@ mdlr('enge:psx:test-hw', () => {
   // RAM (writes land there directly, without bus timing), and
   // hw.addressOf(array) gives its address back, for DMA.
 
-  /** @param {Bus} m - the test machine */
+  /**
+   * @param {Bus} m - the test machine
+   * @returns {TestHardware}
+   */
   const hardware = (m) => {
     const reg = (obj, name, addr, bits, signed = false) => {
       const read = bits === 8 ? m.read8 : bits === 16 ? m.read16 : m.read32;
@@ -33,9 +38,15 @@ mdlr('enge:psx:test-hw', () => {
           if (mask === null) { return signed ? v | 0 : v >>> 0; }
           return signed ? (v << (32 - bits)) >> (32 - bits) : v & mask;
         },
+        /** @param {number} v */
         set: v => write(addr, v),
       });
     };
+    /**
+     * Registers side by side, as one object.
+     * @param {number} base - the address of the first
+     * @param {[name: string, offset: number, bits: number, signed?: boolean][]} fields
+     */
     const struct = (base, fields) => {
       const obj = {};
       for (const [name, offset, bits, signed] of fields) { reg(obj, name, base + offset, bits, signed); }
@@ -97,12 +108,22 @@ mdlr('enge:psx:test-hw', () => {
 
     // RAM buffers
     let next = 0x80180000;
+    /**
+     * @param {number} addr - where in RAM
+     * @param {Uint8ArrayConstructor|Int16ArrayConstructor} Type - of its elements
+     * @param {number} length - in elements
+     * @returns {RamBuffer}
+     */
     hw.ram = (addr, Type, length) => {
       const array = new Type(m.ram.buffer, (addr >>> 0) & 0x001fffff, length);
-      array.address = addr >>> 0;
-      return array;
+      return Object.assign(array, { address: addr >>> 0 });
     };
     // a fresh RAM buffer for C statics and locals (aligned to 16 bytes)
+    /**
+     * @param {Uint8ArrayConstructor|Int16ArrayConstructor} Type - of its elements
+     * @param {number} length - in elements
+     * @returns {RamBuffer}
+     */
     hw.alloc = (Type, length) => {
       const addr = next;
       next += ((Type.BYTES_PER_ELEMENT * length) + 15) & ~15;

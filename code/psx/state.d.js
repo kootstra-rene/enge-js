@@ -49,6 +49,18 @@ mdlr('[decl]enge:psx:state', ({ include }) => {
    * @property {number} w
    * @property {number} h
    * @property {Uint16Array} buffer
+   * @property {number} [pixelCount] - how many pixels of the buffer are the image's; the GPU's own image says it
+   */
+
+  /**
+   * @typedef {object} CdTrack - a track of the disc, in sectors from the start of the image; track 0 is the whole disc
+   * @property {number} id
+   * @property {number} begin
+   * @property {number} end
+   * @property {boolean} [data]
+   * @property {boolean} [audio]
+   * @property {number} [fileIndex] - of a CUE sheet: which file it is in
+   * @property {number} [fileBegin] - and the sector of that file it starts at
    */
 
   /** @typedef {Int32Array | number[]} PacketWords - the words of a GP0 packet: the GPU's command buffer, or [command, xy, size] of a rectangle */
@@ -131,6 +143,8 @@ mdlr('[decl]enge:psx:state', ({ include }) => {
    * @property {(addr: number, value: number) => number} fracAt - the fraction of the word in RAM
    * @property {(addr: number, value: number, frac: number) => void} noteVertex
    * @property {(count: number) => void} noteDirect
+   * @property {(rt: number, addr: number) => void} swc2 - stores a GTE register with its fraction
+   * @property {() => string} report - logs what the GPU found of the vertices it read since the last one: the line, empty when there was nothing to count
    */
 
   /**
@@ -141,7 +155,7 @@ mdlr('[decl]enge:psx:state', ({ include }) => {
    * @property {(reg: number, data: number) => void} wr08
    * @property {(reg: number, data: number) => void} wr16
    * @property {(reg: number, data: number) => void} wr32
-   * @property {(self: object, clock?: number) => void} completeDMA1 - the MDEC is done
+   * @property {PsxEventCallback} completeDMA1 - the MDEC is done: called by its event, which is not waiting any more after it
    */
 
   /**
@@ -154,13 +168,149 @@ mdlr('[decl]enge:psx:state', ({ include }) => {
    * @property {DmaTransfer} dmaTransferMode0201
    */
 
+  /** @typedef {{ x: number, y: number, w: number, h: number }} DisplayArea - the part of VRAM that is shown, in VRAM pixels */
+
+  /** @typedef {{ next: number, words: number, done: boolean }} LinkedListStep - a stretch of a display list: the address to go on at, the words it took, and whether the list ended */
+
+  /**
+   * @typedef {object} Gpu - the GPU (`enge:psx:gpu`): its registers as the renderers and the timers read them, and its ports
+   * @property {number} status - GPUSTAT
+   * @property {number} dispL - the display range, in dots and lines
+   * @property {number} dispR
+   * @property {number} dispT
+   * @property {number} dispB
+   * @property {number} drawAreaX1 - the drawing area, in VRAM pixels
+   * @property {number} drawAreaY1
+   * @property {number} drawAreaX2
+   * @property {number} drawAreaY2
+   * @property {number} tp - the texture page's colour depth: 0 4-bit, 1 8-bit, 2 15-bit
+   * @property {number} tx - the texture page's place in VRAM
+   * @property {number} ty
+   * @property {number} twin - the texture window, as written
+   * @property {number} txflip - not 0 when rectangles' textures are mirrored
+   * @property {number} tyflip
+   * @property {number} quadU - added to the texture coordinates of the polygon being drawn
+   * @property {number} quadV
+   * @property {Uint16Array | null} pgxpFrac - the sub-pixel fractions of the packet's words, null when it has none
+   * @property {VramImage} img - the image being transferred
+   * @property {(() => void) | null} dreqWaiter - called when the GPU can take a DMA block again
+   * @property {(cycles: number) => number} cyclesToDotClock
+   * @property {() => DisplayArea} getDisplayArea
+   * @property {(scanline: number) => void} onScanLine
+   * @property {() => number} rd32r1810 - GPUREAD
+   * @property {() => number} rd32r1814 - GPUSTAT
+   * @property {(data: number) => void} wr32r1810 - GP0
+   * @property {(data: number) => void} wr32r1814 - GP1
+   * @property {(data: number) => void} cpuWriteGP0 - a GP0 word written by the CPU, at the CPU's time
+   * @property {() => boolean} dmaBlockReady - whether a DMA block can be taken now
+   * @property {() => number} drawStartAt - when the drawing in progress started
+   * @property {DmaTransfer} dmaTransferMode0200 - VRAM to memory
+   * @property {DmaTransfer} dmaTransferMode0201 - memory to GP0
+   * @property {(addr: number, budget: number) => LinkedListStep} dmaLinkedListStep - walks a display list for at most that many words
+   * @property {(addr: number, blck: number) => number | undefined} dmaLinkedListMode0002 - walks a whole display list; gives its words, nothing for address 0
+   */
+
+  /**
+   * @typedef {object} RemoteFile - one file of a disc on the server, read in HTTP range chunks
+   * @property {string} url
+   * @property {number} size - in bytes
+   * @property {Map<number, Uint8Array>} chunks - the chunks held, by index
+   * @property {Map<number, Promise<Uint8Array>>} pending - the chunks being fetched, by index
+   */
+
+  /**
+   * @template File
+   * @typedef {object} CdImage - a disc that was put in the drive
+   * @property {number} size - in bytes
+   * @property {number} sectors - of 2352 bytes
+   * @property {File[]} files - its files: their bytes (`Uint8Array`), or where they are on a server (`RemoteFile`)
+   */
+
+  /**
+   * @typedef {object} CdrState - the drive, for a save state
+   * @property {number} status
+   * @property {number} statusCode
+   * @property {number} ncmdread
+   * @property {number} ncmdctrl
+   * @property {number} cmdClock
+   * @property {number} asyncCode
+   * @property {number} asyncClock
+   * @property {number} sectorOffset
+   * @property {number} sectorIndex
+   * @property {number} sectorEnd
+   * @property {number} playIndex
+   * @property {number} irq
+   * @property {number} irqEnable
+   * @property {number} mode
+   * @property {boolean} mute
+   * @property {number} currLoc
+   * @property {number} seekLoc
+   * @property {boolean} setlocPending
+   * @property {number} ackStatus
+   * @property {number} volCdLeft2SpuLeft
+   * @property {number} volCdLeft2SpuRight
+   * @property {number} volCdRight2SpuLeft
+   * @property {number} volCdRight2SpuRight
+   * @property {number} volConfigCdLeft2SpuLeft
+   * @property {number} volConfigCdLeft2SpuRight
+   * @property {number} volConfigCdRight2SpuLeft
+   * @property {number} volConfigCdRight2SpuRight
+   * @property {number} pcmidx
+   * @property {number} pcmmax
+   * @property {number} filterFile
+   * @property {number} filterChan
+   * @property {boolean} shellOpen
+   * @property {number} currTrackIndex - of the disc's tracks, -1 for none
+   * @property {number[]} results - the answer bytes not read yet
+   * @property {number[]} params - the parameter bytes written
+   * @property {Int8Array} sectorData - the sector in the buffer
+   * @property {Float32Array} pcm
+   * @property {Float32Array} xa
+   * @property {number[]} sl
+   * @property {number[]} sr
+   */
+
+  /**
+   * @typedef {object} Cdr - the CD-ROM drive (`enge:psx:cdr`)
+   * @property {() => number} rd08r1800
+   * @property {() => number | undefined} rd08r1801 - the next answer byte, nothing when there is none
+   * @property {() => number} rd08r1802
+   * @property {() => number} rd08r1803
+   * @property {(data: number) => void} wr08r1800
+   * @property {(data: number) => void} wr08r1801
+   * @property {(data: number) => void} wr08r1802
+   * @property {(data: number) => void} wr08r1803
+   * @property {number} mode - the drive's mode, as set by Setmode
+   * @property {boolean} shellOpen
+   * @property {(buf: number[]) => void} nextpcm - the next stereo sample of the disc's sound
+   * @property {DmaTransfer} dmaTransferMode0000 - the sector's data to memory
+   * @property {(tracks: CdTrack[]) => void} setTOC
+   * @property {() => void} openShell
+   * @property {(delayCycles?: number) => void} closeShell - at once, or that much later
+   * @property {() => CdrState} getState
+   * @property {(state: CdrState | null | undefined) => void} setState
+   * @property {(data: { buffer: ArrayBuffer }) => void} setCdImage - a disc of one file, as a view of its bytes
+   * @property {(dataBuffers: ArrayBuffer[]) => CdImage<Uint8Array>} setCdImages - a disc of files of whole 2352-byte sectors
+   * @property {(url: string) => Promise<CdImage<RemoteFile>>} setCdImageURL - a disc on a server that answers byte ranges
+   * @property {(urls: string[]) => Promise<CdImage<RemoteFile>>} setCdImageURLs - the same, of several files
+   */
+
+  /**
+   * @typedef {object} StallStatus - what the stall detector counts, and its limits
+   * @property {number} blocksLastFrame - blocks that ran in the last frame
+   * @property {number} watching - blocks it follows
+   * @property {number} quietFrames - frames without a new block
+   * @property {number} maxBlocks - a frame of more blocks than this is no wait loop
+   * @property {number} stableFrames - frames the same blocks must run before it reports
+   */
+
   /**
    * @typedef {object} Stall - finds wait loops (`enge:psx:stall`)
    * @property {boolean} enabled
    * @property {(entry: CacheEntry) => void} block - a block is about to run
    * @property {() => void} endFrame
    * @property {() => string} capture - records the next frames, then reports; says so
-   * @property {() => object} status - how many blocks ran in the last frame
+   * @property {() => StallStatus} status - how many blocks ran in the last frame
    * @property {() => string} report - the last report, empty before the first
    */
 
@@ -188,9 +338,9 @@ mdlr('[decl]enge:psx:state', ({ include }) => {
    * @property {((id: number, pc: number) => CacheEntry) | null} cpuException
    * @property {((entry: CacheEntry) => CacheEntry) | null} cpuInterrupt
    * @property {Joy | null} joy
-   * @property {*} cdr - the CD-ROM drive (`enge:psx:cdr`)
+   * @property {Cdr | null} cdr
    * @property {Mdec | null} mdc
-   * @property {*} gpu - the GPU (`enge:psx:gpu`)
+   * @property {Gpu | null} gpu
    * @property {Gte | null} gte
    * @property {Pgxp | null} pgxp
    * @property {Uint16Array | null} pgxpMemFrac - read by compiled code

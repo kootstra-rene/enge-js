@@ -22,8 +22,8 @@ mdlr('[decl]enge:server', ({ include }) => {
   /**
    * Where routes are registered: the server's `Router` of `core:router`.
    * @typedef {object} Routes
-   * @property {(path: string, handler: RouteHandler) => void} get
-   * @property {(path: string, handler: RouteHandler) => void} put
+   * @property {(path: string, handler: RouteHandler<ServerContext>) => void} get
+   * @property {(path: string, handler: RouteHandler<ServerContext>) => void} put
    */
 
   /**
@@ -46,7 +46,7 @@ mdlr('[decl]enge:server', ({ include }) => {
 
   /**
    * What `createRouter` gives: always one answer to a request.
-   * @typedef {{ match: (descriptor: object, stream: Stream, headers: Headers) => Array<() => Promise<void>> }} ServerRouter
+   * @typedef {{ match: (descriptor: DecodedUrl, stream: Stream, headers: Headers) => Array<() => Promise<void>> }} ServerRouter
    */
 
   /**

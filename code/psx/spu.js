@@ -245,6 +245,10 @@ mdlr('enge:psx:spu', ({ include }) => {
       }
     },
 
+    /**
+     * @param {number} addr
+     * @param {number} data
+     */
     setInt16: (addr, data) => {
       data &= 0xffff;
       regs.set(addr, data);
@@ -342,6 +346,7 @@ mdlr('enge:psx:spu', ({ include }) => {
       }
     },
 
+    /** @type {DmaTransfer} */
     dmaTransferMode0200: (addr, blck) => {
       if (!(addr & 0x007fffff)) { return 0x10; }
 
@@ -360,6 +365,7 @@ mdlr('enge:psx:spu', ({ include }) => {
       return (blck >> 16) * (blck & 0xFFFF);
     },
 
+    /** @type {DmaTransfer} */
     dmaTransferMode0201: (addr, blck) => {
       if (!(addr & 0x007fffff)) { return 0x10; }
 

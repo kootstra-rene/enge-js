@@ -13,6 +13,15 @@ mdlr('enge:server:listener', ({ include }) => {
   include('[decl]enge:server');
 
   /**
+   * What is read here of a request of node's `http` server (its `http.IncomingMessage`).
+   * @typedef {object} NodeRequest
+   * @property {{ remoteAddress?: string }} socket
+   * @property {string} method
+   * @property {string} url - Its path and query
+   * @property {{ range?: string }} headers
+   */
+
+  /**
    * The path of a request as the router has it. The web app asks for its server at `/enge`, where
    * the monitor has it, and the pages in docs/ ask where they are: here both are the root.
    * @param {string} url - The request's path and query
@@ -30,7 +39,7 @@ mdlr('enge:server:listener', ({ include }) => {
    * @returns {Listener}
    */
   const createListener = (router, tls, log) => {
-    /** @param {object} request @param {object} response */
+    /** @param {NodeRequest} request @param {object} response - node's `http.ServerResponse`, handed to the stream */
     const answer = (request, response) => {
       const stream = new Http1Stream(request, response);
       const headers = toHeaders(request);

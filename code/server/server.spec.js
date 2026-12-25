@@ -6,6 +6,10 @@ mdlr('[test]enge:server', ({ include, test }) => {
   const path = include('[node]path');
   const { decode } = include('core:router:url');
   const { createRouter } = include('enge:server');
+  include('[decl]enge:server');
+
+  /** @typedef {{ ':status': number } & Object<string, string | undefined>} AnswerHeaders - the headers of an answer over HTTP/2, `:status` as a number among them */
+  /** @typedef {{ status: number, headers: AnswerHeaders, body: Buffer }} Answer - what the server said */
 
   const CARD_BYTES = 128 * 1024;
 
@@ -14,9 +18,11 @@ mdlr('[test]enge:server', ({ include, test }) => {
     let server;
     let client;
 
+    /** @returns {Promise<Answer>} */
     const request = (method, url, { headers = {}, body } = {}) => new Promise((resolve, reject) => {
       const stream = client.request({ ':method': method, ':path': url, ...headers }, { endStream: !body });
       const chunks = [];
+      /** @type {AnswerHeaders} */
       let response;
       stream.on('response', (value) => { response = value; });
       stream.on('data', (chunk) => chunks.push(chunk));
@@ -42,7 +48,7 @@ mdlr('[test]enge:server', ({ include, test }) => {
       const router = await createRouter({ docs, games, cloud: path.join(root, 'cloud') });
       // What the monitor does with an endpoint's router.
       server = http2.createServer();
-      server.on('stream', (stream, headers) => {
+      server.on('stream', (/** @type {Stream} */ stream, /** @type {Headers} */ headers) => {
         try {
           router.match(decode(`http://m${headers[':path']}`, true), stream, headers)[0]();
         } catch {

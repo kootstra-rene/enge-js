@@ -726,6 +726,10 @@ mdlr('enge:psx:gte', ({ include }) => {
 
     // PGXP: set the fraction of SXY0..SXY2 / SXYP after gte.set() wrote the
     // integer value (LWC2/MTC2 of a value that carries a fraction)
+    /**
+     * @param {number} regId - the data register
+     * @param {number} frac - the 1/16 pixel fractions of x and y
+     */
     setFrac: (regId, frac) => {
       switch (regId) {
         case 0x0c: sxyFrac[0] = frac & 0xff; break;
@@ -736,6 +740,7 @@ mdlr('enge:psx:gte', ({ include }) => {
     },
 
     // PGXP: 1/16-pixel fraction for SXY0..SXY2 / SXYP (0 for other registers)
+    /** @param {number} regId - the data register */
     frac: (regId) => {
       switch (regId) {
         case 0x0c: return sxyFrac[0];

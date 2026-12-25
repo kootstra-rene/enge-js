@@ -6,6 +6,8 @@
  */
 mdlr('[decl]enge:psx', () => {
 
+  /** @typedef {(self: PsxEvent, clock: number) => void} PsxEventCallback - what an event runs: itself, and the clock then */
+
   /**
    * A scheduled event of the machine's clock (`psx.addEvent` of `enge:psx:core`).
    * @typedef {object} PsxEvent
@@ -13,21 +15,29 @@ mdlr('[decl]enge:psx', () => {
    * @property {boolean} active - Waiting to run
    * @property {number} clock - When it runs
    * @property {number} start - When it was set
-   * @property {(self: PsxEvent, clock: number) => void} cb - Runs it
+   * @property {PsxEventCallback} cb - Runs it
+   */
+
+  /**
+   * @typedef {object} SchedulerState - the clock and its events in a save state: an event without its callback
+   * @property {number} clock
+   * @property {number} eventClock
+   * @property {number} lastId
+   * @property {Array<{ id: number, active: boolean, clock: number, start: number }>} [events]
    */
 
   /**
    * @typedef {object} Scheduler - the machine's clock and its events (`psx` of `enge:psx:core`)
    * @property {number} clock - cycles so far
    * @property {number} eventClock - when the next event is due
-   * @property {(clocks: number, cb: (self: PsxEvent, clock: number) => void) => PsxEvent} addEvent - runs it after that many cycles
+   * @property {(clocks: number, cb: PsxEventCallback) => PsxEvent} addEvent - runs it after that many cycles
    * @property {(event: PsxEvent, clocks: number) => PsxEvent} updateEvent - again, counted from when it was due
    * @property {(event: PsxEvent, clocks: number) => PsxEvent} setEvent - again, counted from now
    * @property {(event: PsxEvent) => PsxEvent | undefined} unsetEvent - not any more
    * @property {(event: PsxEvent) => number} eventCycles - how long ago it was set
    * @property {(entry: CacheEntry) => CacheEntry} handleEvents - runs what is due, and gives the block to go on with
-   * @property {() => object} getState - for a save state
-   * @property {(state: object) => void} setState
+   * @property {() => SchedulerState} getState - for a save state
+   * @property {(state?: SchedulerState) => void} setState - none leaves the clock as it is
    */
 
   /**

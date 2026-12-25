@@ -73,6 +73,36 @@ mdlr('[test]enge:psx:serial-hardware', ({ include, test }) => {
 
   });
 
+  describe('SIO_CTRL bit 6 reset while a pad is selected', () => {
+
+    const SIO0 = sio(0);
+
+    before(async () => {
+      m = createMachine();
+      m.write32(IMASK, 0);
+      m.write32(IREG, 0);
+    });
+
+    const send = out => {
+      SIO0.ctrl = SIO0.ctrl | SIO_CTRL_ERRRES;
+      SIO0.fifo = out;
+      m.idleUntil(() => (SIO0.stat & SIO_STAT_RXRDY) !== 0, 100000, 8);
+      return SIO0.fifo;
+    };
+
+    // The reset used to throw: the device it starts over was never looked up.
+    // Half a frame is sent first, so the pad has a reply waiting; after the
+    // reset the next frame is answered from its start again.
+    it('starts the selected pad over', { tags: ['@bug(enge-s-serial-port-resets-a-device-that-is-null)'] }, async () => {
+      SIO0.ctrl = SIO_CTRL_DTR | SIO_CTRL_TXEN;
+      const first = [0x01, 0x42].map(send);
+      SIO0.ctrl = SIO_CTRL_DTR | SIO_CTRL_TXEN | 0x40;
+      expect(hex(SIO0.stat32 & 0x27f, 3)).to.eql('0x005');
+      expect([0x01, 0x42].map(send)).to.eql(first);
+    });
+
+  });
+
   describe('DualShock motor mapping, command 4Dh (rumble)', () => {
 
     // Command 4Dh on a DualShock is a get/set: the nine byte transfer carries

@@ -284,6 +284,9 @@ mdlr('enge:psx:stall', ({ include }) => {
   let reads = new Map();
   /** @type {Map<number, Access>} */
   let writes = new Map();
+  /** @typedef {'memRead8' | 'memRead16' | 'memRead32' | 'memWrite8' | 'memWrite16' | 'memWrite32'} AccessorName - a memory access of the machine */
+
+  /** @type {{ [name: string]: MemoryRead | MemoryWrite | null } | null} - the machine's own accesses while a capture has taken their place */
   let original = null;
   let lastReport = '';
   let manual = false;        // the capture was asked for (enge:stall-capture)
@@ -303,6 +306,7 @@ mdlr('enge:psx:stall', ({ include }) => {
     if (e.values.size < MAX_VALUES || e.values.has(value)) { e.values.set(value, (e.values.get(value) || 0) + 1); }
   };
 
+  /** @type {[AccessorName, number, boolean][]} - each with its size in bits, and whether it writes */
   const ACCESSORS = [['memRead8', 8, false], ['memRead16', 16, false], ['memRead32', 32, false],
     ['memWrite8', 8, true], ['memWrite16', 16, true], ['memWrite32', 32, true]];
 

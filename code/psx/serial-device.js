@@ -17,6 +17,7 @@ mdlr('enge:psx:serial-device', ({ include }) => {
 
   let id = 0;
   let mode = 0;
+  /** @type {number[]} The bytes of the answer still to give */
   let response = [];
   let received = [];
   let checkSum = 0;

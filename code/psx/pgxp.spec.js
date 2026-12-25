@@ -88,6 +88,15 @@ mdlr('[test]enge:psx:pgxp', ({ include, test }) => {
     machine.memWrite8 = (addr, data) => bytes.setInt8(wrap(addr), data);
 
     machine.renderer = rendererOf({
+      /**
+       * @param {PacketWords} data
+       * @param {number} c1
+       * @param {number} xy1 - which word of the packet the first vertex is
+       * @param {number} c2
+       * @param {number} xy2
+       * @param {number} c3
+       * @param {number} xy3
+       */
       drawTriangle(data, c1, xy1, c2, xy2, c3, xy3) {
         const frac = gpu.pgxpFrac;
         drawn.push(frac ? [frac[xy1], frac[xy2], frac[xy3]] : null);

@@ -14,6 +14,12 @@ mdlr("enge:webgpu", ({ include }) => {
     this.index += 8;
   };
 
+  /**
+   * A vertex of one colour.
+   * @param {number} x - in VRAM pixels
+   * @param {number} y
+   * @param {number} c - the colour
+   */
   Uint32Array.prototype.addVertex = function (x, y, c) {
     x = x * 16;
     y = y * 16;
@@ -27,6 +33,17 @@ mdlr("enge:webgpu", ({ include }) => {
     this.index += 24;
   };
 
+  /**
+   * A vertex with its place in a texture.
+   * @param {number} x - in VRAM pixels
+   * @param {number} y
+   * @param {number} c - the colour
+   * @param {number} tm - the texture mode, and which texels to draw
+   * @param {number} u
+   * @param {number} v
+   * @param {number} cx - where the CLUT is
+   * @param {number} cy
+   */
   Uint32Array.prototype.addVertexUV = function (x, y, c, tm, u, v, cx, cy) {
     x = x * 16;
     y = y * 16;
@@ -257,6 +274,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
     getClutInfo() {
       return 3;
     }
+    /** @param {number} mode - the semi-transparency mode, 4 for none, and the texture depth above it */
     setBlendMode(mode) {
       // Texture depth is stored per vertex and does not affect the pipeline.
       mode &= 15;
@@ -265,6 +283,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
         this.renderMode = mode;
       }
     }
+    /** @param {Uint32Array} data - the vertices waiting to be drawn */
     needsTextureSync(data) {
       if (!this.dirty) { return false; }
 
@@ -378,6 +397,10 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
     }
 
     // Untextured primitives never sample VRAM; snapshot only when it is read.
+    /**
+     * @param {GPUCommandEncoder} encoder
+     * @param {Uint32Array} data - the vertices waiting to be drawn
+     */
     syncTexture(encoder, data) {
       if (!this.dirty) { return; }
       let textured = false;
@@ -402,6 +425,13 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
     }
 
     // what the draw covers, inside the area drawn in, joins the part of VRAM that is dirty
+    /**
+     * @param {Uint32Array} data - the vertices drawn
+     * @param {number} l - the area drawn in
+     * @param {number} t
+     * @param {number} r
+     * @param {number} b
+     */
     markDirty(data, l, t, r, b) {
       let minX = r,
         minY = b,
@@ -483,6 +513,14 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
       }
       this.dirty = [0, 0, 1024, 512];
     }
+    /**
+     * Reads a rectangle of what was drawn, as VRAM words.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {Uint16Array} [buffer] - where to, a new one unless given
+     */
     async readRenderedImageAsync(x, y, w, h, buffer = new Uint16Array(w * h)) {
       this.flushVertexBuffer(true);
       this.submitDrawing();
@@ -528,6 +566,14 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
       }
       return buffer;
     }
+    /**
+     * Reads VRAM into the buffer, in rows of w pixels.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {Uint16Array} buffer
+     */
     loadImage(x, y, w, h, buffer) {
       for (let j = 0; j < h; j++) {
         for (let i = 0; i < w; i++) {
@@ -539,9 +585,19 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
     getVramState() {
       return new Uint16Array(this.vram);
     }
+    /** @param {Uint16Array | Uint8Array} buffer - VRAM of a save state */
     setVramState(buffer) {
       this.storeImage({ x: 0, y: 0, w: 1024, h: 512, buffer });
     }
+    /**
+     * Copies a rectangle of VRAM, from (sx, sy) to (dx, dy).
+     * @param {number} sx
+     * @param {number} sy
+     * @param {number} dx
+     * @param {number} dy
+     * @param {number} w
+     * @param {number} h
+     */
     moveImage(sx, sy, dx, dy, w, h) {
       this.flushVertexBuffer(true);
       this.submitDrawing();
@@ -588,6 +644,14 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
       temp.destroy();
       this.dirty = [0, 0, 1024, 512];
     }
+    /**
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {number} color
+     * @param {boolean} clip - to the draw area
+     */
     clearVRAM(x, y, w, h, color, clip) {
       if (clip) {
         const r = Math.min(x + w, this.drawAreaR + 1),
@@ -610,6 +674,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
         buffer: new Uint16Array(w * h).fill(value),
       });
     }
+    /** @param {PacketWords} data - colour, xy and size */
     fillRectangle(data) {
       let x = data[1] & 0x3f0,
         y = (data[1] >>> 16) & 511,
@@ -617,15 +682,28 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
         h = (data[2] >>> 16) & 511;
       this.clearVRAM(x, y, w, h, data[0] & 0xffffff, false);
     }
+    /**
+     * The drawing offset.
+     * @param {number} x
+     * @param {number} y
+     */
     setDrawAreaOF(x, y) {
       this.drawOffsetX = x;
       this.drawOffsetY = y;
     }
+    /**
+     * @param {number} x
+     * @param {number} y
+     */
     setDrawAreaTL(x, y) {
       this.flushVertexBuffer(true);
       this.drawAreaL = x;
       this.drawAreaT = y;
     }
+    /**
+     * @param {number} x
+     * @param {number} y
+     */
     setDrawAreaBR(x, y) {
       this.flushVertexBuffer(true);
       this.drawAreaR = x;
@@ -699,6 +777,15 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
       if (this.seenRender) { this.fpsRenderCounter++; }
       this.seenRender = false;
     }
+    /**
+     * Whether a triangle is all to one side of the draw area.
+     * @param {number} x1
+     * @param {number} y1
+     * @param {number} x2
+     * @param {number} y2
+     * @param {number} x3
+     * @param {number} y3
+     */
     outsideDrawArea(x1, y1, x2, y2, x3, y3) {
       if (x1 < this.drawAreaL && x2 < this.drawAreaL && x3 < this.drawAreaL) {
         return true;
@@ -723,6 +810,12 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
       if (Math.abs(y3 - y1) > 511) { return true; }
       return false;
     }
+    /**
+     * The vertex buffer with room for the vertices, in the blend mode of the primitive.
+     * @param {number} cnt - how many vertices
+     * @param {number} pid - the packet's command word, 0 for an opaque one
+     * @returns {Uint32Array}
+     */
     getVertexBuffer(cnt, pid) {
       var select =
         ((pid || 0) & 0x02000000 ? (machine.gpu.status >> 5) & 3 : 4) | (machine.gpu.tp << 4);
@@ -734,6 +827,13 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
 
       return this.vertexBuffer;
     }
+    /**
+     * @param {PacketWords} data
+     * @param {number} c1 - which word of the packet the first colour is
+     * @param {number} xy1 - which word its vertex is
+     * @param {number} c2
+     * @param {number} xy2
+     */
     drawLine(data, c1, xy1, c2, xy2) {
       this.seenRender = true;
 
@@ -783,6 +883,22 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
         buffer.addVertex(x2 + 1, y2 + 1, data[c2]);
       }
     }
+    /**
+     * Textured when tx is given.
+     * @param {PacketWords} data
+     * @param {number} c1 - which word of the packet the first colour is
+     * @param {number} xy1 - which word its vertex is
+     * @param {number} c2
+     * @param {number} xy2
+     * @param {number} c3
+     * @param {number} xy3
+     * @param {number} [tx] - the texture page
+     * @param {number} [ty]
+     * @param {number} [uv1] - which word the first texture coordinate is
+     * @param {number} [uv2]
+     * @param {number} [uv3]
+     * @param {number} [cl] - the CLUT
+     */
     drawTriangle(data, c1, xy1, c2, xy2, c3, xy3, tx, ty, uv1, uv2, uv3, cl) {
       this.seenRender = true;
       if ((data[0] & 0x82000000) === 0x80000000 >> 0) { return; } //WebGL2 improvement fix;
@@ -904,6 +1020,13 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
         );
       }
     }
+    /**
+     * Textured when tx is given.
+     * @param {PacketWords} data - command, xy and size
+     * @param {number} [tx] - the texture page
+     * @param {number} [ty]
+     * @param {number} [cl] - the CLUT
+     */
     drawRectangle(data, tx, ty, cl) {
       this.seenRender = true;
 
@@ -976,6 +1099,13 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
         addQuadUV(this.getVertexBuffer(6, 0), x, y, w, h, c, tm | 16, tl, tt, tr, tb, cx, cy);
       }
     }
+    /**
+     * @param {number} command - the packet's command word, with its colour
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     */
     drawPlainRectangle(command, x, y, w, h) {
       const c = command & 0xfefefe;
       const buffer = this.getVertexBuffer(6, command);

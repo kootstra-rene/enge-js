@@ -8,9 +8,12 @@
 // fetching a separate worklet file or a blob: URL is refused.
 mdlr('enge:psx:spu-worklet', () => {
 
+  /** @typedef {{ left: Float32Array, right: Float32Array }} Chunk - samples of both sides, at the input rate */
+
   const processor = () => {
 
     class EngeSpuOutput extends AudioWorkletProcessor {
+      /** @param {{ processorOptions: { inputRate: number } }} options - as `enge:psx:spu-output` makes the node: the rate of the samples it sends */
       constructor(options) {
         super();
         const inputRate = options.processorOptions.inputRate;
@@ -18,7 +21,7 @@ mdlr('enge:psx:spu-worklet', () => {
         this.prebuffer = (inputRate * 0.05) | 0;          // start after 50 ms queued
         this.maxQueued = (inputRate * 0.20) | 0;          // drop beyond 200 ms
         this.reset();
-        this.port.onmessage = ({ data }) => {
+        this.port.onmessage = (/** @type {{ data: Chunk | { clear: true } }} */ { data }) => {
           if (data.clear) {
             this.reset();
             return;
@@ -34,6 +37,7 @@ mdlr('enge:psx:spu-worklet', () => {
       }
 
       reset() {
+        /** @type {Chunk[]} */
         this.queue = [];
         this.offset = 0;
         this.queued = 0;
@@ -54,6 +58,10 @@ mdlr('enge:psx:spu-worklet', () => {
         --this.queued;
       }
 
+      /**
+       * @param {Float32Array[][]} inputs - none
+       * @param {Float32Array[][]} outputs - one, with a channel for each side
+       */
       process(inputs, outputs) {
         const out = outputs[0];
         const outL = out[0];

@@ -549,6 +549,17 @@ mdlr('[test]enge:psx:gpu-hardware', ({ include, test }) => {
     const w32 = (a, v) => m.write32(a, v >> 0);
     const timer1 = () => m.read16(0x1f801110) & 0xffff;
 
+    /**
+     * @typedef {object} FieldTrace - a field, in lines from its vblank (NONE: not seen)
+     * @property {number} b31Rise - where status bit 31 rose
+     * @property {number} b31Fall - and fell
+     * @property {number} b13Rise - where status bit 13 rose
+     * @property {number} b13Fall - and fell
+     * @property {number} lines - how many it had
+     * @property {number} firstStat - the status at its vblank
+     */
+
+    /** @type {FieldTrace[]} */
     let fields;
     before(async () => {
       fresh();
@@ -566,9 +577,8 @@ mdlr('[test]enge:psx:gpu-hardware', ({ include, test }) => {
       let vbl = timer1();
       fields = [];
       for (let f = 0; f < FIELDS; f++) {
-        const p = { b31Rise: NONE, b31Fall: NONE, b13Rise: NONE, b13Fall: NONE, lines: 0 };
         let prev = r32(GPU_STATUS);
-        p.firstStat = prev;
+        const p = { b31Rise: NONE, b31Fall: NONE, b13Rise: NONE, b13Fall: NONE, lines: 0, firstStat: prev };
         m.idleUntil(() => {
           const s = r32(GPU_STATUS);
           const line = (timer1() - vbl) & 0xffff;

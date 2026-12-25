@@ -277,6 +277,7 @@ mdlr('enge:psx:mdec', ({ include }) => {
       }
     },
 
+    /** @type {DmaTransfer} */
     dmaTransferMode0201: (addr, blck) => {
       if (!(addr & 0x007fffff)) { return 0x10; }
       addr = addr & 0x001fffff;
@@ -327,6 +328,7 @@ mdlr('enge:psx:mdec', ({ include }) => {
       return transferSize;
     },
 
+    /** @type {DmaTransfer} */
     dmaTransferMode0200: (addr, blck) => {
       if (!(addr & 0x007fffff)) { return 0x10; }
 
@@ -393,8 +395,9 @@ mdlr('enge:psx:mdec', ({ include }) => {
     },
 
     event: null,
+    /** @type {PsxEventCallback} */
     complete: (self, clock) => {
-      machine.dma.completeDMA1({});
+      machine.dma.completeDMA1(self, clock);
       psx.unsetEvent(self);
     }
   }

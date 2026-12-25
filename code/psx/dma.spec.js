@@ -1,6 +1,7 @@
 mdlr('[test]enge:psx:dma', ({ include, test }) => {
 
   const { describe, it, expect, beforeEach } = test;
+  include('[decl]enge:psx');
   const { schedulerOf, cpuOf, rendererOf } = include('enge:psx:test-parts');
 
   // Ported from ps1-tests dma/otc-test (https://github.com/JaCzekanski/ps1-tests,
@@ -19,12 +20,24 @@ mdlr('[test]enge:psx:dma', ({ include, test }) => {
     const events = [];
     const psx = schedulerOf({
       clock: 0,
+      /**
+       * @param {number} clocks
+       * @param {PsxEventCallback} cb
+       */
       addEvent: (clocks, cb) => {
         const event = { active: false, clock: psx.clock + clocks, start: psx.clock, cb };
         events.push(event);
         return event;
       },
+      /**
+       * @param {PsxEvent} event
+       * @param {number} clocks
+       */
       setEvent: (event, clocks) => { event.active = true; event.start = psx.clock; event.clock = psx.clock + clocks; },
+      /**
+       * @param {PsxEvent} event
+       * @param {number} clocks
+       */
       updateEvent: (event, clocks) => { event.active = true; event.start = event.clock; event.clock += clocks; },
       unsetEvent: event => { event.active = false; },
       // the CPU is stalled while the OTC runs: let pending transfers complete

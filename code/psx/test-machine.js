@@ -23,6 +23,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
   // fills work on a CPU-side copy of VRAM, the way the WebGL renderer keeps
   // its VRAM mirror; rasterised pixels are not modelled.
 
+  include('[decl]enge:psx:state');
   const { assemble } = include('enge:psx:test-asm');
 
   /** @typedef {ReturnType<typeof createRenderer>} TestRenderer - the renderer stub: VRAM on the CPU side, draws recorded */
@@ -31,6 +32,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
    * @property {TestRenderer} [renderer] - the renderer to use instead of a new stub
    */
 
+  /** @typedef {{ from: number, cause: number, epc: number, sr: number, badvaddr: number }} TestException - an exception the CPU took: where it came from, and cop0's registers then */
   const RETURN = 0x80000ff0;   // `call` returns here
   const IDLE = 0x80000f00;     // `idle` spins here, 16 cycles per pass
   const STACK = 0x801ffff0;
@@ -39,6 +41,13 @@ mdlr('enge:psx:test-machine', ({ include }) => {
 
   const createRenderer = () => {
     const vram = new Uint16Array(1024 * 512);
+    /**
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {Uint16Array} buffer - gets the pixels, in rows of w
+     */
     const copy = (x, y, w, h, buffer) => {
       let o = 0;
       for (let j = 0; j < h; ++j) {
@@ -46,6 +55,13 @@ mdlr('enge:psx:test-machine', ({ include }) => {
         for (let i = 0; i < w; ++i) { buffer[o++] = vram[row + ((x + i) & 1023)]; }
       }
     };
+    /**
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {Uint16Array} buffer - the pixels, in rows of w
+     */
     const paste = (x, y, w, h, buffer) => {
       let o = 0;
       for (let j = 0; j < h; ++j) {
@@ -66,6 +82,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
         paste(dx, dy, w, h, buffer);
       },
       // GP0(02h), as enge-webgl.js fillRectangle/clearVRAM do it
+      /** @param {PacketWords} data - colour, xy and size */
       fillRectangle(data) {
         const x = (data[1] << 16 >> 16) & 0x3f0;
         const y = (data[1] >> 16) & 0x1ff;
@@ -80,6 +97,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
       drawRectangle(...args) { this.draws.push(['rectangle', ...args]); },
       drawTriangle(...args) { this.draws.push(['triangle', ...args]); },
       getVramState: () => new Uint16Array(vram),
+      /** @param {Uint16Array} buffer */
       setVramState: buffer => vram.set(buffer),
       onVBlankBegin() { ++this.fpsCounter; },
       onVBlankEnd: noop,
@@ -122,21 +140,55 @@ mdlr('enge:psx:test-machine', ({ include }) => {
       tty: () => String.fromCharCode(...tty),
 
       // bus accesses as the CPU makes them (with their access time)
+      /** @param {number} addr */
       read8: addr => machine.memRead8(phys(addr)),
+      /** @param {number} addr */
       read16: addr => machine.memRead16(phys(addr)),
+      /** @param {number} addr */
       read32: addr => machine.memRead32(phys(addr)),
+      /**
+       * @param {number} addr
+       * @param {number} value
+       */
       write8: (addr, value) => machine.memWrite8(phys(addr), value),
+      /**
+       * @param {number} addr
+       * @param {number} value
+       */
       write16: (addr, value) => machine.memWrite16(phys(addr), value),
+      /**
+       * @param {number} addr
+       * @param {number} value
+       */
       write32: (addr, value) => machine.memWrite32(phys(addr), value),
 
       // RAM without side effects or timing
+      /** @param {number} addr */
       peek32: addr => ram.getUint32(ramIndex(addr), true),
+      /** @param {number} addr */
       peek16: addr => ram.getUint16(ramIndex(addr), true),
+      /** @param {number} addr */
       peek8: addr => ram.getUint8(ramIndex(addr)),
+      /**
+       * @param {number} addr
+       * @param {number} value
+       */
       poke32: (addr, value) => { ram.setUint32(ramIndex(addr), value >>> 0, true); clearCodeCache(ramIndex(addr), 4); },
+      /**
+       * @param {number} addr
+       * @param {number} value
+       */
       poke16: (addr, value) => { ram.setUint16(ramIndex(addr), value & 0xffff, true); clearCodeCache(ramIndex(addr) & ~3, 4); },
+      /**
+       * @param {number} addr
+       * @param {number} value
+       */
       poke8: (addr, value) => { ram.setUint8(ramIndex(addr), value & 0xff); clearCodeCache(ramIndex(addr) & ~3, 4); },
 
+      /**
+       * @param {number} addr - where in RAM
+       * @param {number[]} words - the words to put there
+       */
       load(addr, words) {
         const base = ramIndex(addr);
         words.forEach((word, i) => ram.setUint32(base + 4 * i, word >>> 0, true));
@@ -151,6 +203,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
       },
 
       exceptions: [],
+      /** @type {((exception: TestException) => number | undefined) | null | undefined} gives where to go on, EPC + 4 unless it does; null leaves exceptions to the code that runs */
       onException: undefined,
 
       // Run from pc until execution reaches `until` (block granularity) or
@@ -174,6 +227,10 @@ mdlr('enge:psx:test-machine', ({ include }) => {
       },
 
       // Call the function at addr with up to four arguments; returns v0/v1.
+      /**
+       * @param {number} addr
+       * @param {...(number | { until?: number, cycles?: number })} args - the arguments, and after them how to run it: as `run` takes it
+       */
       call(addr, ...args) {
         const opts = (args.length && typeof args[args.length - 1] === 'object') ? args.pop() : {};
         args.forEach((value, i) => { cpu.gpr[4 + i] = value >> 0; });
@@ -186,6 +243,7 @@ mdlr('enge:psx:test-machine', ({ include }) => {
 
       // Let `cycles` pass with the CPU spinning in a loop (events, DMA and
       // interrupts happen as they would).
+      /** @param {number} cycles */
       idle(cycles) {
         const target = psx.clock + cycles;
         let entry = getCacheEntry(IDLE);
@@ -201,6 +259,11 @@ mdlr('enge:psx:test-machine', ({ include }) => {
 
       // Advance until predicate() is true or the budget runs out; returns the
       // cycles it took, or -1.
+      /**
+       * @param {() => boolean} predicate
+       * @param {number} [cycles] - the budget
+       * @param {number} [step] - cycles between two asks
+       */
       idleUntil(predicate, cycles = PSX_SPEED, step = 16) {
         const start = psx.clock;
         while (!predicate()) {

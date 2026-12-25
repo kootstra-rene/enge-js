@@ -1,5 +1,7 @@
 // Auto-generated from [decl]enge:psx — do not edit
 
+export type PsxEventCallback = (self: PsxEvent, clock: number) => void;
+
 /** A scheduled event of the machine's clock (`psx.addEvent` of `enge:psx:core`). */
 export type PsxEvent = {
   id: number;
@@ -10,7 +12,14 @@ export type PsxEvent = {
   /** When it was set */
   start: number;
   /** Runs it */
-  cb: (self: PsxEvent, clock: number) => void;
+  cb: PsxEventCallback;
+};
+
+export type SchedulerState = {
+  clock: number;
+  eventClock: number;
+  lastId: number;
+  events?: { id: number, active: boolean, clock: number, start: number }[];
 };
 
 export type Scheduler = {
@@ -19,7 +28,7 @@ export type Scheduler = {
   /** when the next event is due */
   eventClock: number;
   /** runs it after that many cycles */
-  addEvent: (clocks: number, cb: (self: PsxEvent, clock: number) => void) => PsxEvent;
+  addEvent: (clocks: number, cb: PsxEventCallback) => PsxEvent;
   /** again, counted from when it was due */
   updateEvent: (event: PsxEvent, clocks: number) => PsxEvent;
   /** again, counted from now */
@@ -31,8 +40,9 @@ export type Scheduler = {
   /** runs what is due, and gives the block to go on with */
   handleEvents: (entry: CacheEntry) => CacheEntry;
   /** for a save state */
-  getState: () => object;
-  setState: (state: object) => void;
+  getState: () => SchedulerState;
+  /** none leaves the clock as it is */
+  setState: (state?: SchedulerState) => void;
 };
 
 /** One block of code, by the address it starts at (`getCacheEntry` of `enge:psx:rec`). */

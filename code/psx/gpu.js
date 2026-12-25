@@ -10,7 +10,10 @@ mdlr('enge:psx:gpu', ({ include }) => {
 
   const [drawLine, drawTriangle, drawRectangle, setDrawAreaOF] = [renderer.drawLine, renderer.drawTriangle, renderer.drawRectangle, renderer.setDrawAreaOF].map(a => a.bind(renderer));
 
+  /** @typedef {(data: PacketWords, size?: number) => void} PacketHandler - runs a GP0 command: its words, and of a polyline how many */
+
   const missing = new Set;
+  /** @type {PacketHandler[]} by the command's first byte */
   const handlers = [];
 
   const dmaBuffer = new Int32Array(4096);
@@ -35,7 +38,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
   // center. For flipped 2d sprites drawn as quads that samples one texel too far, compensate by adding one
   // to the flipped coordinate (same approach as duckstation/beetle-psx).
   /**
-   * @param {Int32Array} data - the packet's words
+   * @param {PacketWords} data - the packet's words
    * @param {number} xy0 - word index of vertex 0
    * @param {number} xy1 - word index of vertex 1
    * @param {number} xy2 - word index of vertex 2
@@ -68,7 +71,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
   }
 
   /**
-   * @param {Int32Array} data - the packet's words
+   * @param {PacketWords} data - the packet's words
    * @param {() => void} cb - draws the packet; called twice for a semi-transparent textured one
    */
   const renderTexture = (data, cb) => {
@@ -482,6 +485,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     drawOffsetY: 0,
     heights: [1, 2, 1, 2],
     hline: 0,
+    /** @type {Uint16Array | null} - the sub-pixel fractions of the packet being drawn, by word; null when it has none */
     pgxpFrac: null,
     img: { w: 0, h: 0, x: 0, y: 0, index: 0, pixelCount: 0, buffer: new Uint16Array(1024 * 512) },
     info: new Uint32Array(16),
@@ -542,6 +546,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
       return { x: gpu.dispX, y: gpu.dispY, w: width, h: height };
     },
 
+    /** @param {number} scanline */
     onScanLine: function (scanline) {
       gpu.hline = scanline;
       let interlaced = gpu.status & (1 << 22);
@@ -618,6 +623,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     dmaBlockReady: () => !(dmaIndex > 0 && (dmaBuffer[0] >>> 24) >= 0x20 && (dmaBuffer[0] >>> 24) < 0x60),
 
     // a DMA waiting for GPUSTAT.28: called once the current command is done
+    /** @type {(() => void) | null} */
     dreqWaiter: null,
     commandDone: () => {
       if (!gpu.dreqWaiter) { return; }
@@ -641,6 +647,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     drawStartAt: () => drawStart,
 
     // GP0 written by the CPU
+    /** @param {number} data - the word */
     cpuWriteGP0: data => {
       sync(false);
       if (fifo.length >> 1 >= FIFO_SIZE) { return; } // full: the word is lost
@@ -734,6 +741,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
       // gpu.updateTexturePage();
     },
 
+    /** @param {PacketWords} data */
     invalidPacketHandler: data => {
       // abort('gpu.' + gpu.getPacketHandlerName(data));
     },
@@ -757,11 +765,13 @@ mdlr('enge:psx:gpu', ({ include }) => {
       }
     },
 
+    /** @param {PacketWords} data */
     pckt00: data => {
       // intentionally left blank
     },
 
     // Interrupt request: sets GPUSTAT.24 and raises IRQ1 until GP1(02h)
+    /** @param {PacketWords} data */
     pckt1F: data => {
       if (gpu.status & 0x01000000) { return; }
       gpu.status |= 0x01000000;
@@ -769,41 +779,51 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Clear Cache
+    /** @param {PacketWords} data */
     pckt01: data => {
       gpu.status &= ~0x08000000;
     },
 
     // Framebuffer Rectangle draw
+    /** @param {PacketWords} data */
     pckt02: data => {
       renderer.fillRectangle(data);
     },
 
+    /** @param {PacketWords} data */
     pckt03: data => {
       // intentionally left blank
     },
+    /** @param {PacketWords} data */
     pckt04: data => {
       // intentionally left blank
     },
+    /** @param {PacketWords} data */
     pckt05: data => {
       // intentionally left blank
     },
+    /** @param {PacketWords} data */
     pckt08: data => {
       // intentionally left blank
     },
+    /** @param {PacketWords} data */
     pckt09: data => {
       // intentionally left blank
     },
 
+    /** @param {PacketWords} data */
     pckt0D: data => {
       // intentionally left blank
     },
 
     // Monochrome 3 point polygon
+    /** @param {PacketWords} data */
     pckt20: data => {
       drawTriangle(data, 0, 1, 0, 2, 0, 3);
     },
 
     // Textured 3 point polygon
+    /** @param {PacketWords} data */
     pckt24: data => {
       gpu.updateTexturePage(data[4] >>> 16);
 
@@ -813,12 +833,14 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Monochrome 4 point polygon
+    /** @param {PacketWords} data */
     pckt28: data => {
       drawTriangle(data, 0, 1, 0, 2, 0, 3);
       drawTriangle(data, 0, 2, 0, 3, 0, 4);
     },
 
     // Textured 4 point polygon
+    /** @param {PacketWords} data */
     pckt2C: data => {
       gpu.updateTexturePage(data[4] >>> 16);
 
@@ -831,11 +853,13 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Gradated 3 point polygon
+    /** @param {PacketWords} data */
     pckt30: data => {
       drawTriangle(data, 0, 1, 2, 3, 4, 5);
     },
 
     // Gradated textured 3 point polygon
+    /** @param {PacketWords} data */
     pckt34: data => {
       gpu.updateTexturePage(data[5] >>> 16);
 
@@ -845,12 +869,14 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Gradated 4 point polygon
+    /** @param {PacketWords} data */
     pckt38: data => {
       drawTriangle(data, 0, 1, 2, 3, 4, 5);
       drawTriangle(data, 2, 3, 4, 5, 6, 7);
     },
 
     // Gradated textured 4 point polygon
+    /** @param {PacketWords} data */
     pckt3C: data => {
       gpu.updateTexturePage(data[5] >>> 16);
 
@@ -863,11 +889,16 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Monochrome line
+    /** @param {PacketWords} data */
     pckt40: data => {
       drawLine(data, 0, 1, 0, 2);
     },
 
     // Monochrome polyline
+    /**
+     * @param {PacketWords} data
+     * @param {number} size - how many words the polyline has
+     */
     pckt48: function (data, size) {
       for (var i = 2; i < size; i += 1) {
         drawLine(data, 0, i - 1, 0, i);
@@ -875,11 +906,16 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Gradated line
+    /** @param {PacketWords} data */
     pckt50: data => {
       drawLine(data, 0, 1, 2, 3);
     },
 
     // Gradated polyline
+    /**
+     * @param {PacketWords} data
+     * @param {number} size - how many words the polyline has
+     */
     pckt58: function (data, size) {
       for (var i = 3; i < size; i += 2) {
         drawLine(data, i - 3, i - 2, i - 1, i);
@@ -887,11 +923,13 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Rectangle
+    /** @param {PacketWords} data */
     pckt60: data => {
       drawRectangle([data[0], data[1], data[2]], 0, 0, 0 >>> 0);
     },
 
     // Sprite
+    /** @param {PacketWords} data */
     pckt64: data => {
       const tx = (data[2] >>> 0) & 255;
       const ty = (data[2] >>> 8) & 255;
@@ -902,11 +940,13 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Dot
+    /** @param {PacketWords} data */
     pckt68: data => {
       drawRectangle([data[0], data[1], 0x00010001], 0, 0, 0 >>> 0);
     },
 
     // 1*1 sprite
+    /** @param {PacketWords} data */
     pckt6C: data => {
       const tx = (data[2] >>> 0) & 255;
       const ty = (data[2] >>> 8) & 255;
@@ -917,11 +957,13 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // 8*8 rectangle
+    /** @param {PacketWords} data */
     pckt70: data => {
       drawRectangle([data[0], data[1], 0x00080008], 0, 0, 0 >>> 0);
     },
 
     // 8*8 sprite
+    /** @param {PacketWords} data */
     pckt74: data => {
       const tx = (data[2] >>> 0) & 255;
       const ty = (data[2] >>> 8) & 255;
@@ -932,11 +974,13 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // 16*16 rectangle
+    /** @param {PacketWords} data */
     pckt78: data => {
       drawRectangle([data[0], data[1], 0x00100010], 0, 0, 0 >>> 0);
     },
 
     // 16*16 sprite
+    /** @param {PacketWords} data */
     pckt7C: data => {
       const tx = (data[2] >>> 0) & 255;
       const ty = (data[2] >>> 8) & 255;
@@ -947,6 +991,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Move image in framebuffer
+    /** @param {PacketWords} data */
     pckt80: data => {
       if (data[1] !== data[2]) {
         var sx = (data[1] >> 0);
@@ -966,6 +1011,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Send image to frame buffer
+    /** @param {PacketWords} data */
     pcktA0: data => {
       gpu.imageWrite = true;
       var x = ((data[1] << 16) >>> 16);
@@ -983,6 +1029,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Copy image from frame buffer
+    /** @param {PacketWords} data */
     pcktC0: data => {
       gpu.status |= 0x08000000;
       var x = ((data[1] << 16) >>> 16);
@@ -1002,6 +1049,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Draw mode setting
+    /** @param {PacketWords} data */
     pcktE1: data => {
       // bits 0-10 to GPUSTAT 0-10; texture disable (bit 11) to GPUSTAT 15 only
       // while GP1(09h) allows it
@@ -1013,6 +1061,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Texture window setting
+    /** @param {PacketWords} data */
     pcktE2: data => {
       gpu.info[2] = data[0] & 0x000fffff;
 
@@ -1027,6 +1076,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
 
     },
     // Set drawing area top left
+    /** @param {PacketWords} data */
     pcktE3: data => {
       gpu.info[3] = data[0] & 0x000fffff;
       gpu.drawAreaX1 = (data[0] << 22) >>> 22;
@@ -1036,6 +1086,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Set drawing area bottom right
+    /** @param {PacketWords} data */
     pcktE4: data => {
       gpu.info[4] = data[0] & 0x000fffff;
 
@@ -1046,6 +1097,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Drawing offset
+    /** @param {PacketWords} data */
     pcktE5: (data) => {
       gpu.info[5] = data[0] & 0x003fffff;
 
@@ -1058,6 +1110,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     },
 
     // Mask setting
+    /** @param {PacketWords} data */
     pcktE6: data => {
       gpu.status &= 0xffffe7ff;
       gpu.status |= ((data[0] & 3) << 11);
@@ -1068,6 +1121,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
       gpu.imageWrite = false;
     },
 
+    /** @type {DmaTransfer} */
     dmaTransferMode0200: function (addr, blck) {
       if (!(addr & 0x007fffff)) { return 0x10; }
       var transferSize = (blck >> 16) * (blck & 0xFFFF) << 1;
@@ -1092,6 +1146,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
 
     // Block DMA to GP0: every word is a GP0 write, a command or the data of
     // a VRAM transfer in progress, as the CPU would write it.
+    /** @type {DmaTransfer} */
     dmaTransferMode0201: function (addr, blck) {
       const total = (((blck >>> 16) || 0x10000) * ((blck & 0xffff) || 0x10000)) >>> 0;
       addr &= 0x001ffffc;
@@ -1109,6 +1164,10 @@ mdlr('enge:psx:gpu', ({ include }) => {
     // returns where it stopped: { next, words, done }, `next` being the node
     // to continue with, or the terminating link once done. Bits 0-1 of the
     // links are ignored; a list may loop forever, as on hardware.
+    /**
+     * @param {number} addr - the link to start at
+     * @param {number} budget - how many words at most
+     */
     dmaLinkedListStep: function (addr, budget) {
       if (fifo.length) { sync(true); }
       if (dmaIndex !== 0) { machine.abort('not implemented') }
@@ -1130,6 +1189,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
 
     // a whole list at once (at most 1M words): what the DMA controller does a
     // stretch at a time
+    /** @param {number} addr - the list's first link */
     dmaTransferMode0401: function (addr) {
       let total = 0;
       for (;;) {
@@ -1140,6 +1200,10 @@ mdlr('enge:psx:gpu', ({ include }) => {
       }
     },
 
+    /**
+     * @param {number} addr - the last link of the table to make
+     * @param {number} blck - how many links
+     */
     dmaLinkedListMode0002: function (addr, blck) {
       if (!addr) { return; }
       if ((addr & ~3) === 0) {

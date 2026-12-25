@@ -129,10 +129,19 @@ mdlr('enge:psx:pgxp', ({ include }) => {
   // never stored by the CPU, or changed afterwards without a tracked store
   // (DMA, for instance).
   // ---------------------------------------------------------------------------
-  const STORE_SB = 1, STORE_SH = 2, STORE_SW = 3, STORE_SWC2 = 4, STORE_SWLR = 5;
+  // 3 is SW, the kind that is left in noteVertex
+  const STORE_SB = 1, STORE_SH = 2, STORE_SWC2 = 4, STORE_SWLR = 5;
   const lastKind = debug ? new Uint8Array(SHADOW_WORDS) : null;
   const lastPc = debug ? new Uint32Array(SHADOW_WORDS) : null;
   const lastVal = debug ? new Int32Array(SHADOW_WORDS) : null;
+  /**
+   * @typedef {object} CoverageStats - what the GPU found of the polygon vertices it read, since the last report
+   * @property {number} vertices
+   * @property {number} precise - those with a fraction
+   * @property {number} direct - those of polygons the CPU wrote to GP0 itself
+   * @property {Map<string, { count: number, pcs: Map<number, number> }>} misses - by reason: how many, and how many by the store's address
+   */
+  /** @type {CoverageStats | null} */
   let stats = null;
   const resetStats = () => { stats = { vertices: 0, precise: 0, direct: 0, misses: new Map() }; };
   resetStats();
@@ -249,6 +258,11 @@ mdlr('enge:psx:pgxp', ({ include }) => {
     },
 
     // after SW rt, (addr) stored value: carry rt's fraction into memory
+    /**
+     * @param {number} rt - the general register
+     * @param {number} addr
+     * @param {number} value - the word stored
+     */
     sw: (rt, addr, value) => {
       if (gprRaw[rt] === value) { setMem(addr, value, gprFrac[rt]); }
     },
@@ -262,11 +276,21 @@ mdlr('enge:psx:pgxp', ({ include }) => {
     },
 
     // LWC2 into SXY: called after gte.set(reg, value) when the word has a fraction
+    /**
+     * @param {number} reg - the GTE register
+     * @param {number} addr
+     * @param {number} value - the word loaded
+     */
     lwc2: (reg, addr, value) => {
       gte.setFrac(reg, memFracAt(shadowIndex(addr), value));
     },
 
     // MTC2 into SXY: called after gte.set(reg, value) when rt has a fraction
+    /**
+     * @param {number} reg - the GTE register
+     * @param {number} rt - the general register
+     * @param {number} value - the word moved
+     */
     mtc2: (reg, rt, value) => {
       gte.setFrac(reg, gprFracOf(rt, value));
     },
@@ -282,6 +306,12 @@ mdlr('enge:psx:pgxp', ({ include }) => {
     // SH rt, (addr): called after the store (oldWord = the word before it)
     // when rt or the word has a fraction. rt's x half goes into the stored
     // half, the other half keeps its fraction.
+    /**
+     * @param {number} rt - the general register
+     * @param {number} addr
+     * @param {number} value - the halfword stored
+     * @param {number} oldWord - the word before the store
+     */
     sh: (rt, addr, value, oldWord) => {
       const index = shadowIndex(addr);
       const old = (memFrac[index] && memRaw[index] === oldWord) ? memFrac[index] : 0;
@@ -295,6 +325,15 @@ mdlr('enge:psx:pgxp', ({ include }) => {
     // integer offsets keep it, halves can be split (andi/shift by 16) and
     // combined (or/addu), anything else drops it (integer fallback).
     cpu: cpuMode,
+    /**
+     * @param {number} kind - which instruction: ADDU and the like
+     * @param {number} rd - the general register written
+     * @param {number} rs
+     * @param {number} rt
+     * @param {number} a - the value of rs
+     * @param {number} b - the value of rt
+     * @param {number} imm - the immediate, or the shift
+     */
     alu: (kind, rd, rs, rt, a, b, imm) => {
       if (!rd) { return; }
       const fa = gprFracOf(rs, a), fb = gprFracOf(rt, b);
@@ -320,6 +359,11 @@ mdlr('enge:psx:pgxp', ({ include }) => {
     pc: 0,
 
     // ?debug-pgxp: called by recompiled code after every store
+    /**
+     * @param {number} kind - which store: STORE_SWC2 and the like
+     * @param {number} addr
+     * @param {number} pc - the instruction's address
+     */
     noteStore: (kind, addr, pc) => {
       const index = shadowIndex(addr);
       lastKind[index] = kind;
@@ -328,6 +372,11 @@ mdlr('enge:psx:pgxp', ({ include }) => {
     },
 
     // ?debug-pgxp: called by the GPU for every polygon vertex read from RAM
+    /**
+     * @param {number} addr
+     * @param {number} value - the vertex word
+     * @param {number} frac - its fraction, 0 for none
+     */
     noteVertex: (addr, value, frac) => {
       ++stats.vertices;
       if (frac) { ++stats.precise; return; }
@@ -346,6 +395,7 @@ mdlr('enge:psx:pgxp', ({ include }) => {
     },
 
     // ?debug-pgxp: polygon vertices written to GP0 directly by the CPU
+    /** @param {number} count - how many vertices */
     noteDirect: (count) => { stats.direct += count; },
 
     report,
@@ -359,6 +409,10 @@ mdlr('enge:psx:pgxp', ({ include }) => {
     },
 
     // register move (ADDU/OR with r0): copy the fraction along
+    /**
+     * @param {number} rd
+     * @param {number} rs
+     */
     move: (rd, rs) => {
       if (rd) { setGpr(rd, gprRaw[rs], gprFrac[rs]); }
     },

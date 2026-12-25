@@ -109,7 +109,7 @@ mdlr('enge:psx:serial', ({ include }) => {
         case 0x83:
           return setResult(0xff, true); // no memcard for now
 
-        default: console.warn('unknown command state:', hex(command, 4), ' device:', device.id);
+        default: console.warn('unknown command state:', hex(command, 4), ' device:', (r104a & 0x2000) ? 1 : 0);
           break;
       }
     },
@@ -124,8 +124,9 @@ mdlr('enge:psx:serial', ({ include }) => {
       if ((data & 0x0040) || !(r104a & 0x0002)) {
         //  reset when pad is not selected or reset is requested
 
-        let device = null;
+        // a reset while a port is selected starts that port's device over
         if ((r104a & 0x0002) === 0x0002) {
+          const device = (r104a & 0x2000) ? devices[1] : devices[0];
           device.init();
         }
 
