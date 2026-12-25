@@ -1,6 +1,6 @@
 // Auto-generated from [decl]enge:psx:state — do not edit
 
-import type { CacheEntry, Scheduler, SerialDevice } from './psx.d.js';
+import type { CacheEntry, PsxEventCallback, Scheduler, SerialDevice } from './psx.d.js';
 
 export type MemoryRead = (addr: number) => number;
 
@@ -191,8 +191,8 @@ export type Dma = {
   wr08: (reg: number, data: number) => void;
   wr16: (reg: number, data: number) => void;
   wr32: (reg: number, data: number) => void;
-  /** the MDEC is done */
-  completeDMA1: (self: object, clock?: number) => void;
+  /** the MDEC is done: called by its event, which is not waiting any more after it */
+  completeDMA1: PsxEventCallback;
 };
 
 export type Mdec = {
@@ -204,6 +204,19 @@ export type Mdec = {
   dmaTransferMode0201: DmaTransfer;
 };
 
+export type StallStatus = {
+  /** blocks that ran in the last frame */
+  blocksLastFrame: number;
+  /** blocks it follows */
+  watching: number;
+  /** frames without a new block */
+  quietFrames: number;
+  /** a frame of more blocks than this is no wait loop */
+  maxBlocks: number;
+  /** frames the same blocks must run before it reports */
+  stableFrames: number;
+};
+
 export type Stall = {
   enabled: boolean;
   /** a block is about to run */
@@ -212,7 +225,7 @@ export type Stall = {
   /** records the next frames, then reports; says so */
   capture: () => string;
   /** how many blocks ran in the last frame */
-  status: () => object;
+  status: () => StallStatus;
   /** the last report, empty before the first */
   report: () => string;
 };

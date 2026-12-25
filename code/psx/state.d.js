@@ -155,7 +155,7 @@ mdlr('[decl]enge:psx:state', ({ include }) => {
    * @property {(reg: number, data: number) => void} wr08
    * @property {(reg: number, data: number) => void} wr16
    * @property {(reg: number, data: number) => void} wr32
-   * @property {(self: object, clock?: number) => void} completeDMA1 - the MDEC is done
+   * @property {PsxEventCallback} completeDMA1 - the MDEC is done: called by its event, which is not waiting any more after it
    */
 
   /**
@@ -169,12 +169,21 @@ mdlr('[decl]enge:psx:state', ({ include }) => {
    */
 
   /**
+   * @typedef {object} StallStatus - what the stall detector counts, and its limits
+   * @property {number} blocksLastFrame - blocks that ran in the last frame
+   * @property {number} watching - blocks it follows
+   * @property {number} quietFrames - frames without a new block
+   * @property {number} maxBlocks - a frame of more blocks than this is no wait loop
+   * @property {number} stableFrames - frames the same blocks must run before it reports
+   */
+
+  /**
    * @typedef {object} Stall - finds wait loops (`enge:psx:stall`)
    * @property {boolean} enabled
    * @property {(entry: CacheEntry) => void} block - a block is about to run
    * @property {() => void} endFrame
    * @property {() => string} capture - records the next frames, then reports; says so
-   * @property {() => object} status - how many blocks ran in the last frame
+   * @property {() => StallStatus} status - how many blocks ran in the last frame
    * @property {() => string} report - the last report, empty before the first
    */
 

@@ -311,6 +311,7 @@ mdlr('enge:psx:dma', ({ include }) => {
 
   const dma = {
     // called mby mdec
+    /** @type {PsxEventCallback} */
     completeDMA1: (self, clock) => {
       completeIrq(1);
 

@@ -13,6 +13,7 @@ mdlr('enge:psx:spu-worklet', () => {
   const processor = () => {
 
     class EngeSpuOutput extends AudioWorkletProcessor {
+      /** @param {{ processorOptions: { inputRate: number } }} options - as `enge:psx:spu-output` makes the node: the rate of the samples it sends */
       constructor(options) {
         super();
         const inputRate = options.processorOptions.inputRate;

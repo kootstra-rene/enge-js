@@ -1,5 +1,6 @@
 // Auto-generated from [decl]enge:server — do not edit
 
+import type { DecodedUrl } from '../../../mdlr-dev/core/router-url.d.js';
 import type { RouteHandler } from '../../../mdlr-dev/core/router.d.js';
 
 /** The HTTP/2 stream of a request, as the server answers on it (node's ServerHttp2Stream). */
@@ -46,7 +47,7 @@ export type CliOptions = {
 
 /** What `createRouter` gives: always one answer to a request. */
 export type ServerRouter = {
-  match: (descriptor: object, stream: Stream, headers: Headers) => (() => Promise<void>)[];
+  match: (descriptor: DecodedUrl, stream: Stream, headers: Headers) => (() => Promise<void>)[];
 };
 
 /** A port to open, as Node's http and https servers are. */

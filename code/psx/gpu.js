@@ -485,6 +485,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
     drawOffsetY: 0,
     heights: [1, 2, 1, 2],
     hline: 0,
+    /** @type {Uint16Array | null} - the sub-pixel fractions of the packet being drawn, by word; null when it has none */
     pgxpFrac: null,
     img: { w: 0, h: 0, x: 0, y: 0, index: 0, pixelCount: 0, buffer: new Uint16Array(1024 * 512) },
     info: new Uint32Array(16),

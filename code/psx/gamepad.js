@@ -174,6 +174,7 @@ mdlr('enge:psx:gamepad', ({ include }) => {
   };
 
   document.querySelectorAll('[data-virtual-property]').forEach(button => {
+    if (!(button instanceof HTMLElement)) { return; }
     const property = button.dataset.virtualProperty;
     const bit = Number(button.dataset.virtualBit);
     const key = `${property}:${bit}`;

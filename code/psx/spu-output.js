@@ -181,10 +181,10 @@ mdlr('enge:psx:spu-output', ({ include }) => {
     resumeOnGesture(context);
 
     const started = context.audioWorklet ? startWorklet(context, gainNode) : Promise.reject(new Error('no AudioWorklet'));
-    started.catch(error => {
+    started.catch((/** @type {unknown} */ error) => {
       console.warn('spu: unable to start audio worklet; using ScriptProcessorNode fallback', error);
       startScriptProcessor(context, gainNode);
-    }).catch(error => {
+    }).catch((/** @type {unknown} */ error) => {
       console.error('spu: audio output is unavailable', error);
     });
     return { write, clear };

@@ -397,7 +397,7 @@ mdlr('enge:psx:mdec', ({ include }) => {
     event: null,
     /** @type {PsxEventCallback} */
     complete: (self, clock) => {
-      machine.dma.completeDMA1({});
+      machine.dma.completeDMA1(self, clock);
       psx.unsetEvent(self);
     }
   }

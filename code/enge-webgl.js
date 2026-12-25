@@ -710,6 +710,7 @@ mdlr('enge:webgl', ({ include }) => {
       this.storeImageInTexture(img);
     }
     // var tex = new Uint8Array(1024*512*2);
+    /** @param {VramImage} img - a part of VRAM that does not wrap around its edges */
     storeImageInTexture(img) {
       const gl = this.gl;
 
@@ -849,6 +850,7 @@ mdlr('enge:webgl', ({ include }) => {
 
       return buffer;
     }
+    /** @param {number} [mode] - the filter, `gl.NEAREST` when left out */
     createTexture(mode) {
       var gl = this.gl;
       var texture = gl.createTexture();
