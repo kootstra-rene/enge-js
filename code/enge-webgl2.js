@@ -7,7 +7,7 @@ mdlr('enge:webgl2', ({ include }) => {
   // The id of the primitive being drawn, for the depth test: set here, and written in each vertex by
   // enge:webgl2:utils.
   const drawing = { primitiveId: 0 };
-  const { createVertexBuffer } = include('enge:webgl2:utils', { 'enge:psx:state': { machine }, '::inject': { drawing } });
+  const { VertexBuffer } = include('enge:webgl2:utils', { 'enge:psx:state': { machine }, '::inject': { drawing } });
   const { link } = include('core:glsl:program');
   const shaders = include('[glsl]enge:webgl2:shaders');
 
@@ -96,7 +96,7 @@ mdlr('enge:webgl2', ({ include }) => {
   // staging for native-resolution (1024x512) VRAM uploads and readbacks
   const transfer = new Uint32Array(1024 * 512);
   const view = new Uint8Array(transfer.buffer);
-  const vertexBuffer = createVertexBuffer();
+  const vertexBuffer = new VertexBuffer();
 
   const canvas = document.getElementById('display');
   /** @type {CanvasRenderingContext2D} */
@@ -409,12 +409,12 @@ mdlr('enge:webgl2', ({ include }) => {
   // todo: refactor to completely move this class
   class WebGLRenderer {
     buffers = [
-      createVertexBuffer(),     // 0-3: semi-transparent, per blend mode
-      createVertexBuffer(),
-      createVertexBuffer(),
-      createVertexBuffer(),
-      createVertexBuffer(true), // 4: opaque, filled backwards (front to back)
-      createVertexBuffer(),     // 5: opaque in submission order (check mask)
+      new VertexBuffer(),     // 0-3: semi-transparent, per blend mode
+      new VertexBuffer(),
+      new VertexBuffer(),
+      new VertexBuffer(),
+      new VertexBuffer(true), // 4: opaque, filled backwards (front to back)
+      new VertexBuffer(),     // 5: opaque in submission order (check mask)
     ];
 
     constructor() {
@@ -448,7 +448,7 @@ mdlr('enge:webgl2', ({ include }) => {
         // getRendererProgram); the unfiltered ones are made up front
         /** @type {Map<number, RendererProgram>} */
         this.rendererPrograms = new Map();
-        for (const buffer of this.buffers) { buffer.setStride(filtersActive ? 36 : 28); }
+        for (const buffer of this.buffers) { buffer.setFiltered(filtersActive); }
         this.programRenderer = getRendererProgram(this, false, 0, 0);
         this.programRendererCheckMask = getRendererProgram(this, true, 0, 0);
         this.programMaskDepth = createProgramMaskDepth();
@@ -1100,7 +1100,7 @@ mdlr('enge:webgl2', ({ include }) => {
    * @param {number} mode - blend mode 0-3, or 4 for opaque
    */
   function flushBuffer(vertexBuffer, mode) {
-    if (vertexBuffer.size()) {
+    if (vertexBuffer.vertices) {
       gl_enable(gl.DEPTH_TEST);
       gl.depthMask(true);
       gl.depthFunc(gl.GREATER);
@@ -1120,7 +1120,7 @@ mdlr('enge:webgl2', ({ include }) => {
 
       gl.bindVertexArray(program.vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, renderer.renderBuffer);
-      gl.bufferData(gl.ARRAY_BUFFER, vertexBuffer, gl.STREAM_DRAW, vertexBuffer.base(), vertexBuffer.bytes());
+      gl.bufferData(gl.ARRAY_BUFFER, vertexBuffer.bytes, gl.STREAM_DRAW, vertexBuffer.start, vertexBuffer.byteLength);
 
       gl_bindFramebuffer(FRAMEBUFFER, fb_vram);
 
@@ -1134,7 +1134,7 @@ mdlr('enge:webgl2', ({ include }) => {
         scale * Math.max(0, $gpu.clipB - $gpu.clipT + 1));
 
       gl_bindTexture(TEXTURE_2D, vramShadow);
-      gl.drawArrays(gl.TRIANGLES, 0, vertexBuffer.size());
+      gl.drawArrays(gl.TRIANGLES, 0, vertexBuffer.vertices);
 
       gl_disable(gl.SCISSOR_TEST);
       gl_bindFramebuffer(FRAMEBUFFER, null);
@@ -1207,7 +1207,7 @@ mdlr('enge:webgl2', ({ include }) => {
     const active = !!(tf | sf);
     if (active !== filtersActive) {
       filtersActive = active;
-      for (const buffer of renderer.buffers) { buffer.setStride(active ? 36 : 28); }
+      for (const buffer of renderer.buffers) { buffer.setFiltered(active); }
     }
   }
 
@@ -1467,7 +1467,7 @@ mdlr('enge:webgl2', ({ include }) => {
     ambilight.drawImage(canvas, 0, 0);
   }
 
-  // Vertex layout, shared by both programs (see createVertexBuffer):
+  // Vertex layout, shared by both programs (see VertexBuffer):
   //   0 position x, y, z (float32; x/y may be sub-pixel with PGXP, z = primitiveId)
   //  12 texcoord u, v (int16)   16 color (4 x u8)   20 twin (4 x u8)
   //  24 clut (u16)              26 tmode (u8)       27 flags (u8, bit 0 = sprite)
@@ -1843,116 +1843,142 @@ mdlr('enge:webgl2:utils', ({ include }) => {
   /** @type {{ drawing: { primitiveId: number } }} */
   const { drawing } = include('::inject');
 
-  /**
-   * @typedef {Uint8Array & VertexBufferMethods} VertexBuffer - vertices of queued primitives
-   */
+  // bytes per vertex; layout: see vertexStride in enge:webgl2
+  const FILTERED = 36, UNFILTERED = 28;
 
   /**
-   * @typedef {object} VertexBufferMethods
-   * @property {(f: number, u0: number, v0: number, u1: number, v1: number) => void} setPrimitive - flags and UV limits of the primitive being added
-   * @property {(x: number, y: number, u: number, v: number, c?: number, cl?: number) => void} addVertex - adds a vertex
-   * @property {(n: number) => void} setStride - bytes per vertex: 36 with the filter data, 28 without
-   * @property {() => void} reset - empties it
-   * @property {(vertices: number) => boolean} canHold - whether that many more vertices fit
-   * @property {() => number} size - how many vertices it holds
-   * @property {() => Uint8Array} view - the bytes of its vertices
-   * @property {() => number} base - byte offset of its first vertex
-   * @property {() => number} bytes - byte length of its vertices
+   * The vertices of queued primitives.
    */
+  class VertexBuffer {
 
-  /**
-   * @param {boolean} [reverse] - whether it fills from the end (front to back drawing)
-   * @returns {VertexBuffer}
-   */
-  // layout: see vertexStride in enge:webgl2
-  function createVertexBuffer(reverse = false) {
     // typed-array stores are about twice as fast as DataView calls; WebGL and
     // typed arrays both use the platform byte order
-    // 36 bytes with the filter data (sprite flag, UV limits), 28 without
-    let bytesPerVertex = 36;
-    const buffer = new Uint8Array(36 * 43690);
-    const i16 = new Int16Array(buffer.buffer);
-    const u16 = new Uint16Array(buffer.buffer);
-    const u32 = new Uint32Array(buffer.buffer);
-    const f32 = new Float32Array(buffer.buffer);
+    #u8 = new Uint8Array(FILTERED * 43690);
+    #i16 = new Int16Array(this.#u8.buffer);
+    #u16 = new Uint16Array(this.#u8.buffer);
+    #u32 = new Uint32Array(this.#u8.buffer);
+    #f32 = new Float32Array(this.#u8.buffer);
 
-    let index = 0;
+    /** @type {boolean} */
+    #reverse;
+    #stride = FILTERED;
+    /** where the next vertex goes, or the last one is when it fills from the end, in bytes */
+    #index = 0;
+
     // flags and UV limits of the primitive being added (see setPrimitive)
-    let flags = 0, umin = 0, vmin = 0, umax = 0, vmax = 0;
-    buffer.setPrimitive = (f, u0, v0, u1, v1) => {
-      flags = f; umin = u0; vmin = v0; umax = u1; vmax = v1;
+    #flags = 0;
+    #umin = 0;
+    #vmin = 0;
+    #umax = 0;
+    #vmax = 0;
+
+    /** @param {boolean} [reverse] - whether it fills from the end (front to back drawing) */
+    constructor(reverse = false) {
+      this.#reverse = reverse;
+      this.reset();
     }
-    buffer.addVertex = (x, y, u, v, c = 0x00808080, cl) => {
-      if (reverse) {
-        index -= bytesPerVertex;
-      }
+
+    /** @returns {Uint8Array} all its bytes; those of its vertices are the `byteLength` from `start` */
+    get bytes() {
+      return this.#u8;
+    }
+
+    /** @returns {number} byte offset of its first vertex */
+    get start() {
+      return this.#reverse ? this.#index : 0;
+    }
+
+    /** @returns {number} byte length of its vertices */
+    get byteLength() {
+      return this.#reverse ? this.#u8.length - this.#index : this.#index;
+    }
+
+    /** @returns {number} how many vertices it holds */
+    get vertices() {
+      return this.byteLength / this.#stride;
+    }
+
+    /**
+     * Flags and UV limits of the primitive whose vertices are added next; only the filters read them.
+     * @param {number} flags
+     * @param {number} umin
+     * @param {number} vmin
+     * @param {number} umax
+     * @param {number} vmax
+     */
+    setPrimitive(flags, umin, vmin, umax, vmax) {
+      this.#flags = flags;
+      this.#umin = umin;
+      this.#vmin = vmin;
+      this.#umax = umax;
+      this.#vmax = vmax;
+    }
+
+    /**
+     * @param {number} x - in VRAM pixels
+     * @param {number} y
+     * @param {number} u - in texels
+     * @param {number} v
+     * @param {number} [c] - the colour
+     * @param {number} [cl] - the CLUT
+     */
+    addVertex(x, y, u, v, c = 0x00808080, cl = 0) {
+      const stride = this.#stride, reverse = this.#reverse;
+      const index = reverse ? this.#index - stride : this.#index;
       const h = index >> 1, w = index >> 2;
+      const u8 = this.#u8, i16 = this.#i16, u32 = this.#u32, f32 = this.#f32;
+      const { status, twin } = machine.gpu;
       f32[w + 0] = x;
       f32[w + 1] = y;
       f32[w + 2] = drawing.primitiveId;
       i16[h + 6] = u;
       i16[h + 7] = v;
       u32[w + 4] = c;
-      u32[w + 5] = machine.gpu.twin;
-      u16[h + 12] = cl;
-      buffer[index + 26] = ((machine.gpu.status >> 7) & 3) | ((machine.gpu.status & 31) << 2);
+      u32[w + 5] = twin;
+      this.#u16[h + 12] = cl;
+      u8[index + 26] = ((status >> 7) & 3) | ((status & 31) << 2);
       // flags and UV limits are only read by the filter shaders
-      if (bytesPerVertex === 36) {
-        buffer[index + 27] = flags;
-        i16[h + 14] = umin;
-        i16[h + 15] = vmin;
-        i16[h + 16] = umax;
-        i16[h + 17] = vmax;
+      if (stride === FILTERED) {
+        u8[index + 27] = this.#flags;
+        i16[h + 14] = this.#umin;
+        i16[h + 15] = this.#vmin;
+        i16[h + 16] = this.#umax;
+        i16[h + 17] = this.#vmax;
       }
-      if (!reverse) {
-        index += bytesPerVertex;
-      }
+      this.#index = reverse ? index : index + stride;
     }
 
-    // vertex size: 36 with the filter data, 28 without; only while empty
-    buffer.setStride = n => {
-      bytesPerVertex = n;
-      buffer.reset();
+    /**
+     * Empties it, for vertices with or without the filter data.
+     * @param {boolean} filtered
+     */
+    setFiltered(filtered) {
+      this.#stride = filtered ? FILTERED : UNFILTERED;
+      this.reset();
     }
 
-    buffer.reset = () => {
-      index = reverse ? buffer.length : 0;
+    /** Empties it. */
+    reset() {
+      this.#index = this.#reverse ? this.#u8.length : 0;
     }
 
-    buffer.canHold = vertices => {
-      const free = reverse ? index : buffer.length - index;
-      return free >= vertices * bytesPerVertex;
+    /**
+     * Whether that many more vertices fit.
+     * @param {number} vertices
+     * @returns {boolean}
+     */
+    canHold(vertices) {
+      const free = this.#reverse ? this.#index : this.#u8.length - this.#index;
+      return free >= vertices * this.#stride;
     }
 
-    buffer.size = () => {
-      if (reverse) {
-        return (buffer.length - index) / bytesPerVertex;
-      }
-      return index / bytesPerVertex;
+    /** @returns {Uint8Array} the bytes of its vertices: the buffer's own, not a copy */
+    view() {
+      return this.#u8.subarray(this.start, this.start + this.byteLength);
     }
-
-    buffer.view = () => {
-      if (reverse) {
-        return new Uint8Array(buffer.buffer, index, buffer.length - index);
-      }
-      return new Uint8Array(buffer.buffer, 0, index);
-    }
-
-    buffer.base = () => {
-      return reverse ? index : 0;
-    }
-
-    buffer.bytes = () => {
-      return reverse ? buffer.length - index : index;
-    }
-
-    buffer.reset();
-    return buffer;
   }
 
-  return {
-    createVertexBuffer,
-  };
+  return { VertexBuffer };
 
 })
 

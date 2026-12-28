@@ -2,6 +2,7 @@ mdlr('enge:webgl', ({ include }) => {
 
   include('[decl]enge:psx:state');
   const { machine } = include('enge:psx:state');
+  const { VertexBuffer } = include('enge:vertex-buffer', { 'enge:psx:state': { machine } });
   const { settings } = machine;
 
   //todo:
@@ -35,84 +36,6 @@ mdlr('enge:webgl', ({ include }) => {
   }
 
   const nextPrimitive = () => { } // changes for webGL2
-
-  Uint32Array.prototype.addVertexDisp = function (x, y, u, v) {
-    var xy = (y << 16) | (x & 0xffff);
-    var uv = (v << 16) | (u & 0xffff);
-
-    var index = this.index >>> 2;
-    this[index + 0] = xy;
-    this[index + 1] = uv;
-
-    this.index += 8;
-  }
-
-  /**
-   * A vertex of one colour.
-   * @param {number} x - in VRAM pixels
-   * @param {number} y
-   * @param {number} c - the colour
-   */
-  Uint32Array.prototype.addVertex = function (x, y, c) {
-    x = x * 16;
-    y = y * 16;
-    var xy = (y << 16) | (x & 0xffff);
-
-    var index = this.index >>> 2;
-
-    this[index + 0] = (c & 0xffffff) | 0x03000000;
-    this[index + 1] = xy;
-
-    this.index += 24;
-  }
-
-  /**
-   * A vertex with its place in a texture.
-   * @param {number} x - in VRAM pixels
-   * @param {number} y
-   * @param {number} c - the colour
-   * @param {number} tm - the texture mode, and which texels to draw
-   * @param {number} u
-   * @param {number} v
-   * @param {number} cx - where the CLUT is
-   * @param {number} cy
-   */
-  Uint32Array.prototype.addVertexUV = function (x, y, c, tm, u, v, cx, cy) {
-    x = x * 16;
-    y = y * 16;
-
-    var xy = (y << 16) | (x & 0xffff);
-    var uv = (v << 16) | (u & 0xffff);
-    var cxy = (cy << 16) | (cx & 0xffff);
-    var txy = (machine.gpu.ty << 16) | (machine.gpu.tx & 0xffff);
-
-    var index = this.index >>> 2;
-    this[index + 0] = (c & 0xffffff) | (tm << 24);
-    this[index + 1] = xy;
-    this[index + 2] = uv;
-    this[index + 3] = cxy;
-    this[index + 4] = txy;
-    // Texture-window offsets only replace coordinate bits selected by the mask.
-    this[index + 5] = (machine.gpu.twin & 0xffff) | (machine.gpu.twin & (machine.gpu.twin << 16));
-
-    this.index += 24;
-  }
-
-  Uint32Array.prototype.getNumberOfVertices = function () {
-    return this.index / 24;
-  }
-
-  Uint32Array.prototype.canHold = function (cnt) {
-    return this.index + (24 * cnt * 2) < (this.length * 4);
-  }
-
-  Uint32Array.prototype.reset = function () {
-    this.index = 0;
-  }
-
-  Uint32Array.prototype.view = function () {
-    return new Uint32Array(this.buffer, 0, this.index >> 2);
-  }
 
   const vertexShaderDisplay =
     "precision highp float;" +
@@ -339,7 +262,7 @@ mdlr('enge:webgl', ({ include }) => {
 
   /**
    * Two triangles with their texture, from its left top (tl, tt) to its right bottom (tr, tb).
-   * @param {Uint32Array} buffer - the vertex buffer
+   * @param {VertexBuffer} buffer - the vertex buffer
    * @param {number} x
    * @param {number} y
    * @param {number} w
@@ -369,7 +292,7 @@ mdlr('enge:webgl', ({ include }) => {
       /** @type {WebGLRenderingContext} */
       this.gl = null;
       this.programDisplay = null;
-      this.vertexBuffer = new Uint32Array(1024 * 1024 >> 2); // 1 MiB, about 43k vertices
+      this.vertexBuffer = new VertexBuffer(1024 * 1024); // 1 MiB, about 43k vertices
 
       this.drawOffsetX = 0;
       this.drawOffsetY = 0;
@@ -840,7 +763,7 @@ mdlr('enge:webgl', ({ include }) => {
       this.canvasBuffer = gl.createBuffer();
 
       gl.bindBuffer(gl.ARRAY_BUFFER, this.canvasBuffer);
-      gl.bufferData(gl.ARRAY_BUFFER, this.vertexBuffer, gl.DYNAMIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, this.vertexBuffer.byteLength, gl.DYNAMIC_DRAW);
     }
     createBuffer() {
       var gl = this.gl;
@@ -890,7 +813,7 @@ mdlr('enge:webgl', ({ include }) => {
 
       $stats.flushes++;
 
-      if (this.vertexBuffer.index <= 0) {
+      if (this.vertexBuffer.isEmpty) {
         return;
       }
 
@@ -910,10 +833,7 @@ mdlr('enge:webgl', ({ include }) => {
       }
 
       const drawBuffer = this.vertexBuffer.view();
-      // const vertices = this.vertexBuffer.getNumberOfVertices();
-      // gl.bufferSubData(gl.ARRAY_BUFFER, 0, drawBuffer);
-      // gl.drawArrays(gl.TRIANGLES, 0, vertices);
-      const vertices = this.vertexBuffer.getNumberOfVertices();
+      const vertices = this.vertexBuffer.vertices;
 
       gl.bufferData(gl.ARRAY_BUFFER, drawBuffer, gl.STREAM_DRAW);
 
@@ -982,7 +902,7 @@ mdlr('enge:webgl', ({ include }) => {
      * The vertex buffer with room for the vertices, in the blend mode of the primitive.
      * @param {number} cnt - how many vertices
      * @param {number} pid - the packet's command word, 0 for an opaque one
-     * @returns {Uint32Array}
+     * @returns {VertexBuffer}
      */
     getVertexBuffer(cnt, pid) {
       // 4-bit and 8-bit textures share the packed-VRAM path; 16-bit and
@@ -1369,7 +1289,7 @@ mdlr('enge:webgl', ({ include }) => {
       gl.vertexAttribPointer(this.programDisplay.vertexPosition, 2, gl.SHORT, true, 8, 4);
       gl.vertexAttribPointer(this.programDisplay.vertexTexture, 2, gl.SHORT, false, 8, 8);
 
-      var drawBuffer = this.vertexBuffer.subarray(0, this.vertexBuffer.index / 4);
+      var drawBuffer = this.vertexBuffer.view();
 
       if (this.displaymode === 0) {
         gl.viewport(0, 0, this.canvas.width = 2048, this.canvas.height = 1024);
@@ -1400,7 +1320,7 @@ mdlr('enge:webgl', ({ include }) => {
         this.vertexBuffer.addVertexDisp(-32768, -32768, al, ab);
         this.vertexBuffer.addVertexDisp(+32767, -32768, ar, ab);
 
-        var drawBuffer = this.vertexBuffer.subarray(0, this.vertexBuffer.index / 4);
+        var drawBuffer = this.vertexBuffer.view();
 
         if (machine.gpu.status & (1 << 23)) {
           gl.viewport(0, 0, this.canvas.width = area.w, this.canvas.height = area.h);
