@@ -2,85 +2,8 @@ mdlr("enge:webgpu", ({ include }) => {
 
   include('[decl]enge:psx:state');
   const { machine } = include('enge:psx:state');
+  const { VertexBuffer } = include('enge:vertex-buffer', { 'enge:psx:state': { machine } });
   const { settings } = machine;
-  Uint32Array.prototype.addVertexDisp = function (x, y, u, v) {
-    var xy = (y << 16) | (x & 0xffff);
-    var uv = (v << 16) | (u & 0xffff);
-
-    var index = this.index >>> 2;
-    this[index + 0] = xy;
-    this[index + 1] = uv;
-
-    this.index += 8;
-  };
-
-  /**
-   * A vertex of one colour.
-   * @param {number} x - in VRAM pixels
-   * @param {number} y
-   * @param {number} c - the colour
-   */
-  Uint32Array.prototype.addVertex = function (x, y, c) {
-    x = x * 16;
-    y = y * 16;
-    var xy = (y << 16) | (x & 0xffff);
-
-    var index = this.index >>> 2;
-
-    this[index + 0] = (c & 0xffffff) | 0x03000000;
-    this[index + 1] = xy;
-
-    this.index += 24;
-  };
-
-  /**
-   * A vertex with its place in a texture.
-   * @param {number} x - in VRAM pixels
-   * @param {number} y
-   * @param {number} c - the colour
-   * @param {number} tm - the texture mode, and which texels to draw
-   * @param {number} u
-   * @param {number} v
-   * @param {number} cx - where the CLUT is
-   * @param {number} cy
-   */
-  Uint32Array.prototype.addVertexUV = function (x, y, c, tm, u, v, cx, cy) {
-    x = x * 16;
-    y = y * 16;
-
-    var xy = (y << 16) | (x & 0xffff);
-    var uv = (v << 16) | (u & 0xffff);
-    var cxy = (cy << 16) | (cx & 0xffff);
-    var txy = (machine.gpu.ty << 16) | (machine.gpu.tx & 0xffff);
-
-    var index = this.index >>> 2;
-    this[index + 0] = (c & 0xffffff) | (tm << 24);
-    this[index + 1] = xy;
-    this[index + 2] = uv;
-    this[index + 3] = cxy;
-    this[index + 4] = txy;
-    // Texture-window offsets only replace coordinate bits selected by the mask.
-    this[index + 5] = (machine.gpu.twin & 0xffff) | (machine.gpu.twin & (machine.gpu.twin << 16));
-
-    this.index += 24;
-  };
-
-  Uint32Array.prototype.getNumberOfVertices = function () {
-    return this.index / 24;
-  };
-
-  Uint32Array.prototype.canHold = function (cnt) {
-    return this.index + 24 * cnt * 2 < this.length * 4;
-  };
-
-  Uint32Array.prototype.reset = function () {
-    this.index = 0;
-  };
-
-  Uint32Array.prototype.view = function () {
-    return new Uint32Array(this.buffer, 0, this.index >> 2);
-  };
-
   const quality = Math.max(1, Math.min(4, settings.quality || 1));
   const shader = `
 struct Vertex { @builtin(position) position: vec4f, @location(0) color: vec3f, @location(1) uv: vec2f,
@@ -135,7 +58,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
 `;
   /**
    * Two triangles with their texture, from its left top (tl, tt) to its right bottom (tr, tb).
-   * @param {Uint32Array} buffer - the vertex buffer
+   * @param {VertexBuffer} buffer - the vertex buffer
    * @param {number} x
    * @param {number} y
    * @param {number} w
@@ -163,8 +86,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
     constructor(canvas) {
       this.canvas = canvas;
       this.vram = new Uint16Array(1024 * 512);
-      this.vertexBuffer = new Uint32Array((18 * 1024) >> 2);
-      this.vertexBuffer.reset();
+      this.vertexBuffer = new VertexBuffer(18 * 1024);
       this.drawOffsetX = 0;
       this.drawOffsetY = 0;
       this.drawAreaL = 0;
@@ -324,7 +246,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
       return false;
     }
     flushVertexBuffer(clip = true) {
-      if (!this.vertexBuffer.index) { return; }
+      if (this.vertexBuffer.isEmpty) { return; }
       const d = this.device;
       const mode = this.renderMode & 15;
       const data = this.vertexBuffer.view();
@@ -362,7 +284,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
           (r - l) * quality,
           (b - t) * quality,
         );
-        pass.draw(this.vertexBuffer.getNumberOfVertices());
+        pass.draw(this.vertexBuffer.vertices);
       }
       this.markDirty(data, l, t, r, b);
       this.vertexBuffer.reset();
@@ -814,7 +736,7 @@ fn byte(x:u32,y:u32)->f32 {return f32((word(x/2u,y)>>((x&1u)*8u))&255u)/255.0;}
      * The vertex buffer with room for the vertices, in the blend mode of the primitive.
      * @param {number} cnt - how many vertices
      * @param {number} pid - the packet's command word, 0 for an opaque one
-     * @returns {Uint32Array}
+     * @returns {VertexBuffer}
      */
     getVertexBuffer(cnt, pid) {
       var select =
