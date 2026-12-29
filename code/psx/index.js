@@ -434,7 +434,7 @@ mdlr('enge:psx:index', ({ include }) => {
     if (Array.isArray(value)) { return value.map(item => snapshotValue(item, seen)); }
 
     const result = {};
-    for (const [key, item] of Object.entries(value)) {
+    for (const [key, item] of Object.entries(/** @type {{[key: string]: StateValue}} */ (value))) {
       const snapshot = snapshotValue(item, seen);
       if (snapshot !== undefined) { result[key] = snapshot; }
     }
@@ -456,7 +456,7 @@ mdlr('enge:psx:index', ({ include }) => {
       snapshot.forEach((value, index) => restoreValue(target[index], value));
       return;
     }
-    for (const [key, value] of Object.entries(snapshot)) {
+    for (const [key, value] of Object.entries(/** @type {{[key: string]: Snapshot}} */ (snapshot))) {
       if (!(key in target) || typeof target[key] === 'function') { continue; }
       if (value && value.type && ArrayBuffer.isView(target[key])) {
         restoreValue(target[key], value);
@@ -1383,6 +1383,7 @@ mdlr('enge:psx:index', ({ include }) => {
 
     const fullscreenButton = document.getElementById('fullscreen');
     const updateFullscreenLabel = () => {
+      /** @type {Element | null | undefined} */
       const nativeFullscreen = document.fullscreenElement || document.webkitFullscreenElement;
       const pseudoFullscreen = document.documentElement.classList.contains('enge-pseudo-fullscreen');
       const fullscreenActive = nativeFullscreen || pseudoFullscreen;
@@ -1394,6 +1395,7 @@ mdlr('enge:psx:index', ({ include }) => {
     };
     fullscreenButton?.addEventListener('click', async () => {
       try {
+        /** @type {Element | null | undefined} */
         const nativeFullscreen = document.fullscreenElement || document.webkitFullscreenElement;
         const pseudoFullscreen = document.documentElement.classList.contains('enge-pseudo-fullscreen');
         if (nativeFullscreen) {

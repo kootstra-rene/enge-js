@@ -192,6 +192,13 @@ mdlr('[test]enge:psx:gte-write-to-use', ({ include, test }) => {
   // compared when the console letter is not '?', and must then be the same
   // at every A. What a cell checks is reported as N0..N3: the letter seen,
   // or the four seen when they differ between A.
+  /**
+   * @param {string} K - 'C' for a control register, 'D' for a data register
+   * @param {number} reg - the register written
+   * @param {number} op - the GTE command
+   * @param {Cell} cell - the pair to measure
+   * @returns {string}
+   */
   const measure = (K, reg, op, cell) => {
     const res = [0, 1, 2, 3].map(A => [0, 1, 2, 3].map(N => classify(cell, cellFn(K, reg, op, N, A))).join(''));
     return [0, 1, 2, 3].map(N => {

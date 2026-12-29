@@ -1116,6 +1116,7 @@ mdlr('enge:psx:gpu', ({ include }) => {
       gpu.status |= ((data[0] & 3) << 11);
     },
 
+    /** @param {VramImage} img - the image that is complete: the GPU's own */
     imgTransferComplete: function (img) {
       renderer.storeImage(gpu.img);
       gpu.imageWrite = false;
