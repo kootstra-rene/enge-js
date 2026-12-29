@@ -94,6 +94,11 @@ mdlr('enge:tools:unecm', ({ include }) => {
   }
 
   // Reads one block header: its type, its count less one (0xFFFFFFFF ends the file), and where its data starts
+  /**
+   * @param {Uint8Array} input - the ECM image
+   * @param {number} offset - where the header is
+   * @param {() => Error} uneof - the error for an image that ends too early
+   */
   function blockHeader(input, offset, uneof) {
     if (offset >= input.length) { throw uneof(); }
     let c = input[offset++];

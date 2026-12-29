@@ -44,7 +44,7 @@ mdlr('enge:server:cloud', ({ include }) => {
     }
     const chunks = [];
     let received = 0;
-    for await (const chunk of stream) {
+    for await (/** @type {Uint8Array} */ const chunk of stream) {
       received += chunk.length;
       if (received > limit) {
         throw httpError(413, 'Payload is too large');
